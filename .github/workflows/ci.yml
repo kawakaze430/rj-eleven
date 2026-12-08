@@ -13,6 +13,11 @@ on:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
+    inputs:
+      package_smoke:
+        description: Run native desktop package checks
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -70,6 +75,7 @@ jobs:
       pull-requests: read
     outputs:
       electron: ${{ steps.detect.outputs.electron }}
+      packaging: ${{ github.repository == 'VoiceStudio-Labs/VoiceStudio' || inputs.package_smoke == true }}
       # runtime is also false while the opener has not signed the CLA (cla: held);
       # the CLA check re-runs this run once they sign.
       runtime: ${{ steps.scope.outputs.runtime }}
@@ -138,7 +144,7 @@ jobs:
   installer:
     name: Electron installer contracts
     needs: changes
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.repository == 'VoiceStudio-Labs/VoiceStudio') && (!cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.runtime != 'false') }}
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.packaging == 'true' && needs.changes.outputs.runtime != 'false' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -282,7 +288,21 @@ jobs:
       # fails when run in isolation, which parallel scheduling exposes.
       - name: Run pytest
         if: steps.pass.outputs.hit != 'true'
-        run: uv run --no-sync pytest tests/ -q --tb=short -n 6
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/pytest.log"
+          if uv run --no-sync pytest tests/ -q --tb=short -n 6 | tee "$log"; then
+            exit 0
+          fi
+          # Surface failed test names in the check even when job log archives are inaccessible.
+          awk '/^(FAILED|ERROR) tests\// {
+            sub(/\[.*/, "", $2)
+            if ($2 ~ /^[[:alnum:]_./:-]+$/) {
+              print "::error::Pytest failed: " $2
+              if (++shown == 10) exit
+            }
+          }' "$log"
+          exit 1
         env:
           HF_HUB_OFFLINE: "1"
           VOICESTUDIO_TEST_SHARD: ${{ matrix.shard }}/2
@@ -500,7 +520,14 @@ jobs:
           # Every smoke must be classified (run here, or needs a backend/native app).
           node --test electron/tests/smoke-inventory.test.mjs electron/tests/ui-crawler.test.mjs
           # Runs every offline renderer smoke; it serves /api from a fake backend on $OMNIVOICE_PORT.
-          node electron/tests/run-renderer-smokes.mjs
+          log="$RUNNER_TEMP/renderer-smokes.log"
+          if ! node electron/tests/run-renderer-smokes.mjs | tee "$log"; then
+            awk '/^FAIL / && $NF ~ /^[[:alnum:]_.-]+\.mjs$/ {
+              print "::error file=electron/tests/" $NF "::Renderer smoke failed"
+              if (++shown == 10) exit
+            }' "$log"
+            exit 1
+          fi
 
       # Last: record that these inputs passed, for later runs to skip.
       - if: steps.pass.outputs.hit != 'true' && steps.pass.outputs.record == 'true'
@@ -533,7 +560,7 @@ jobs:
       DESKTOP_UI: ${{ needs.electron-ui.result }}
       RELEASE_SMOKE: ${{ needs.release-smoke.result }}
       ELECTRON_NEEDED: ${{ needs.changes.outputs.electron }}
-      PACKAGING_EXPECTED: ${{ github.event_name == 'workflow_dispatch' || github.repository == 'VoiceStudio-Labs/VoiceStudio' }}
+      PACKAGING_EXPECTED: ${{ needs.changes.outputs.packaging }}
     steps:
       - name: Every CI job passed
         run: |
@@ -664,7 +691,7 @@ jobs:
   linux-native-package:
     name: Linux native package
     needs: changes
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.repository == 'VoiceStudio-Labs/VoiceStudio') && (!cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.electron != 'false' && needs.changes.outputs.runtime != 'false') }}
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.packaging == 'true' && needs.changes.outputs.electron != 'false' && needs.changes.outputs.runtime != 'false' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -721,7 +748,7 @@ jobs:
   electron-ui:
     name: Desktop UI (${{ matrix.label }})
     needs: changes
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.repository == 'VoiceStudio-Labs/VoiceStudio') && (!cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.electron != 'false' && needs.changes.outputs.runtime != 'false') }}
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.packaging == 'true' && needs.changes.outputs.electron != 'false' && needs.changes.outputs.runtime != 'false' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -857,7 +884,7 @@ jobs:
   release-smoke:
     name: Release smoke (${{ matrix.label }})
     needs: changes
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.repository == 'VoiceStudio-Labs/VoiceStudio') && (!cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.electron != 'false' && needs.changes.outputs.runtime != 'false') }}
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.packaging == 'true' && needs.changes.outputs.electron != 'false' && needs.changes.outputs.runtime != 'false' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:

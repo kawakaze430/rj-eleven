@@ -84,3 +84,13 @@ def test_standalone_push_requires_core_jobs_and_only_skips_packaging():
     assert _gate(**skipped, PACKAGING_EXPECTED="false") == 0
     assert _gate(**(skipped | {"NATIVE_PACKAGE": "failure"}), PACKAGING_EXPECTED="false") != 0
     assert _gate(**skipped, PACKAGING_EXPECTED="false", ELECTRON="failure") != 0
+
+
+def test_standalone_packaging_is_an_explicit_manual_opt_in():
+    option = WORKFLOW[True]["workflow_dispatch"]["inputs"]["package_smoke"]
+    assert option["type"] == "boolean" and option["default"] is False
+    jobs = WORKFLOW["jobs"]
+    assert "inputs.package_smoke == true" in jobs["changes"]["outputs"]["packaging"]
+    assert GATE["env"]["PACKAGING_EXPECTED"] == "${{ needs.changes.outputs.packaging }}"
+    for job in ("installer", "linux-native-package", "electron-ui", "release-smoke"):
+        assert "needs.changes.outputs.packaging == 'true'" in jobs[job]["if"]
