@@ -359,7 +359,7 @@ it('explains unsupported Windows proxy bypass rules before retrying setup', () =
   );
   expect(screen.getByText(i18n.t('backend.proxy_bypass_help'))).toBeVisible();
   expect(i18n.t('backend.proxy_bypass_help')).toMatch(
-    /quit VoiceStudio.*launch VoiceStudio from that terminal/,
+    /quit RJ Eleven.*launch RJ Eleven from that terminal/,
   );
 });
 

@@ -36,3 +36,9 @@ Issue templates apply only labels from this file: the bug and install-problem
 forms add `needs-triage` next to their type/area label; the feature and
 sponsor forms add only their type/area label. Do not reintroduce a bare
 `triage` label.
+
+
+## Gallery submissions
+
+The gallery issue forms use `submission` for new entries, `preset` for a
+designed-voice recipe, and `voice` for a recorded reference submission.

@@ -67,7 +67,8 @@ def test_release_smoke_signs_ad_hoc_and_never_sees_a_certificate():
         assert not _mentions_secrets(value), scope
         for name in ("CSC_LINK", "CSC_KEY_PASSWORD", "CSC_NAME", "WIN_CSC_LINK", "APPLE_"):
             assert name not in text, (scope, name)
-    assert set(inherited) == {"FORCE_JAVASCRIPT_ACTIONS_TO_NODE24"}
+    assert set(inherited) == {"FORCE_JAVASCRIPT_ACTIONS_TO_NODE24", "NODE_OPTIONS"}
+    assert inherited["NODE_OPTIONS"] == "--max-old-space-size=6144"
 
 
 def test_the_secret_scan_catches_every_reference_form():

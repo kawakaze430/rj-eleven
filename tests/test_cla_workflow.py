@@ -130,8 +130,9 @@ def test_pull_request_checks_also_run_every_15_minutes_from_main():
 def test_cla_runs_on_owner_request_or_a_signing_comment():
     workflow = _load(_CLA_WORKFLOW)
     assert _triggers(workflow) == {"workflow_dispatch", "issue_comment"}
-    assert workflow["jobs"]["cla"]["if"].startswith(
-        "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||")
+    condition = workflow["jobs"]["cla"]["if"]
+    assert condition.startswith("${{ github.repository == 'VoiceStudio-Labs/VoiceStudio' && (")
+    assert "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||" in condition
 
 
 def test_published_agreements_are_never_edited():
@@ -294,7 +295,7 @@ def test_backfill_is_main_only_and_never_checks_out_pr_code():
     workflow = _load(_WORKFLOWS / "cla-backfill.yml")
     assert _triggers(workflow) == {"workflow_dispatch", "schedule"}
     job = workflow["jobs"]["backfill"]
-    assert job["if"] == "github.ref == 'refs/heads/main'"
+    assert job["if"] == "${{ github.repository == 'VoiceStudio-Labs/VoiceStudio' && (github.ref == 'refs/heads/main') }}"
     checkout = next(step for step in job["steps"] if "checkout" in step.get("uses", ""))
     assert checkout["with"]["persist-credentials"] is False
     assert "ref" not in checkout["with"]

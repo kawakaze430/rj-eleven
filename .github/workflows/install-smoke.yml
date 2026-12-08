@@ -1,8 +1,9 @@
 # Exercise the maintained Electron installers, never the archived Tauri build.
 #
-# The job installs a release and then the pull request's own source as `main`, so
-# it builds the product: the trigger list is the files that build feeds on, not
-# only the installer scripts. The runtime setup code (Python download, wheel prefetch,
+# The safety cases and CLI migration run on standalone pushes. Native packaging
+# can also install an existing release and build the checked-out source as main.
+# The trigger list includes the files those builds feed on. The runtime setup
+# code (Python download, wheel prefetch,
 # mirror choice, sidecar installs, ffmpeg fetch) is listed too. On a pull request the job
 # also skips documentation/test-only changes through the shared `changes` job. A change to the package manifests, the lockfiles,
 # the Electron builder config, the runtime setup helpers or the bundled CLI can
@@ -45,6 +46,7 @@ on:
       - 'electron/*vite*.config.ts'
       - 'electron/T3CODE-LICENSE.txt'
       - 'deploy/install-worker/**'
+      - 'voicestudio-gallery/manifest.json'
       - 'backend/services/sidecar_*.py'
       - 'backend/services/rocm_sidecar_index.py'
       - 'backend/services/media_tools.py'
@@ -96,6 +98,7 @@ on:
       - 'electron/*vite*.config.ts'
       - 'electron/T3CODE-LICENSE.txt'
       - 'deploy/install-worker/**'
+      - 'voicestudio-gallery/manifest.json'
       - 'backend/services/sidecar_*.py'
       - 'backend/services/rocm_sidecar_index.py'
       - 'backend/services/media_tools.py'
@@ -111,6 +114,11 @@ on:
       - '.github/scripts/apt-retry.sh'
       - '.github/workflows/install-smoke.yml'
   workflow_dispatch:
+    inputs:
+      package_smoke:
+        description: Build and install native desktop packages
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -187,11 +195,28 @@ jobs:
       - name: Command installation and launcher migration (macOS/Linux)
         if: runner.os != 'Windows'
         run: python3 scripts/cli_install_smoke.py
+      - name: Check for a published desktop release
+        id: release
+        if: github.repository == 'VoiceStudio-Labs/VoiceStudio' || inputs.package_smoke
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name > "$RUNNER_TEMP/release-tag" 2> "$RUNNER_TEMP/release-error"; then
+            test -s "$RUNNER_TEMP/release-tag"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          elif grep -Fq 'HTTP 404' "$RUNNER_TEMP/release-error"; then
+            echo "No published release; checking the source package only."
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          else
+            cat "$RUNNER_TEMP/release-error" >&2
+            exit 1
+          fi
       - name: Install latest release (macOS/Linux)
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && (github.repository == 'VoiceStudio-Labs/VoiceStudio' || inputs.package_smoke) && steps.release.outputs.exists == 'true'
         run: sh scripts/install.sh
       - name: Build and install main (macOS/Linux)
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && (github.repository == 'VoiceStudio-Labs/VoiceStudio' || inputs.package_smoke)
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             # Exercise the PR source as main before its installer changes are merged.
@@ -200,11 +225,11 @@ jobs:
             git push "$RUNNER_TEMP/voicestudio-main.git" HEAD:refs/heads/main
             export GIT_CONFIG_COUNT=1
             export GIT_CONFIG_KEY_0="url.file://$RUNNER_TEMP/voicestudio-main.git.insteadOf"
-            export GIT_CONFIG_VALUE_0=https://github.com/VoiceStudio-Labs/VoiceStudio.git
+            export GIT_CONFIG_VALUE_0=https://github.com/kawakaze430/rj-eleven.git
           fi
           sh scripts/install.sh --main
       - name: Verify and uninstall Electron (macOS/Linux)
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && (github.repository == 'VoiceStudio-Labs/VoiceStudio' || inputs.package_smoke)
         run: |
           if [ "$(uname)" = Darwin ]; then
             test -f /Applications/VoiceStudio.app/Contents/Resources/app.asar
@@ -218,20 +243,20 @@ jobs:
             test ! -e "$HOME/.local/bin/VoiceStudio"
           fi
       - name: Install latest release (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (github.repository == 'VoiceStudio-Labs/VoiceStudio' || inputs.package_smoke) && steps.release.outputs.exists == 'true'
         shell: pwsh
         run: ./scripts/install.ps1 -Silent
       - name: Verify and uninstall release (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (github.repository == 'VoiceStudio-Labs/VoiceStudio' || inputs.package_smoke) && steps.release.outputs.exists == 'true'
         shell: pwsh
         run: |
           $keys = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
-          $entry = Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^VoiceStudio(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' -and $_.UninstallString -match 'Uninstall VoiceStudio.exe' } | Select-Object -First 1
+          $entry = Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^RJ Eleven(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' -and $_.UninstallString -match 'Uninstall RJ Eleven.exe' } | Select-Object -First 1
           if (-not $entry) { throw 'Electron NSIS product not registered' }
           & ./scripts/install.ps1 -Uninstall -Silent
-          if (Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^VoiceStudio(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' -and $_.UninstallString -match 'Uninstall VoiceStudio.exe' }) { throw 'Electron remains registered after uninstall' }
+          if (Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^RJ Eleven(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' -and $_.UninstallString -match 'Uninstall RJ Eleven.exe' }) { throw 'Electron remains registered after uninstall' }
       - name: Build and install main (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (github.repository == 'VoiceStudio-Labs/VoiceStudio' || inputs.package_smoke)
         shell: pwsh
         run: |
           if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
@@ -241,16 +266,16 @@ jobs:
             git --git-dir $bare config receive.shallowUpdate true
             git push $bare HEAD:refs/heads/main
             $env:GIT_CONFIG_COUNT = '1'
-            $env:GIT_CONFIG_VALUE_0 = 'https://github.com/VoiceStudio-Labs/VoiceStudio.git'
+            $env:GIT_CONFIG_VALUE_0 = 'https://github.com/kawakaze430/rj-eleven.git'
             $env:GIT_CONFIG_KEY_0 = "url.file:///$($bare.Replace('\', '/')).insteadOf"
           }
           ./scripts/install.ps1 -Main -Silent
       - name: Verify and uninstall Electron (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (github.repository == 'VoiceStudio-Labs/VoiceStudio' || inputs.package_smoke)
         shell: pwsh
         run: |
           $keys = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
-          $entry = Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^VoiceStudio(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' -and $_.UninstallString -match 'Uninstall VoiceStudio.exe' } | Select-Object -First 1
+          $entry = Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^RJ Eleven(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' -and $_.UninstallString -match 'Uninstall RJ Eleven.exe' } | Select-Object -First 1
           if (-not $entry) { throw 'Electron NSIS product not registered' }
           & ./scripts/install.ps1 -Uninstall -Silent
-          if (Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^VoiceStudio(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' -and $_.UninstallString -match 'Uninstall VoiceStudio.exe' }) { throw 'Electron remains registered after uninstall' }
+          if (Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^RJ Eleven(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' -and $_.UninstallString -match 'Uninstall RJ Eleven.exe' }) { throw 'Electron remains registered after uninstall' }

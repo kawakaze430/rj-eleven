@@ -66,9 +66,9 @@ function fixture(t, options = {}) {
 if [ "$1" = attach ]; then
  [ "$TEST_ATTACH_FAIL" = 0 ] || exit 1
  while [ "$1" != -mountpoint ]; do shift; done
- shift; mkdir -p "$1/VoiceStudio.app/Contents"
- printf fixture > "$1/VoiceStudio.app/Contents/Info.plist"
- ${options.cli ? 'mkdir -p "$1/VoiceStudio.app/Contents/Resources/cli"; printf fixture > "$1/VoiceStudio.app/Contents/Resources/cli/voicestudio"; touch "$1/VoiceStudio.app/Contents/Resources/app.asar"; chmod +x "$1/VoiceStudio.app/Contents/Resources/cli/voicestudio"' : ':'}
+ shift; mkdir -p "$1/RJ Eleven.app/Contents"
+ printf fixture > "$1/RJ Eleven.app/Contents/Info.plist"
+ ${options.cli ? 'mkdir -p "$1/RJ Eleven.app/Contents/Resources/cli"; printf fixture > "$1/RJ Eleven.app/Contents/Resources/cli/voicestudio"; touch "$1/RJ Eleven.app/Contents/Resources/app.asar"; chmod +x "$1/RJ Eleven.app/Contents/Resources/cli/voicestudio"' : ':'}
 fi
 `,
   );
@@ -86,14 +86,14 @@ while [ "$#" -gt 0 ]; do
  shift
 done
 case "$url" in
- */latest) printf 'https://github.com/VoiceStudio-Labs/VoiceStudio/releases/tag/v1.2.3';;
+ */latest) printf 'https://github.com/kawakaze430/rj-eleven/releases/tag/v1.2.3';;
  */SHA256SUMS.txt)
    version=$(printf '%s' "$url" | sed 's|.*/download/v||; s|/.*||')
    : > "$out"
-   for brand in VoiceStudio VoiceStudio-Electron; do
+   for brand in RJ-Eleven VoiceStudio VoiceStudio-Electron; do
     printf '%s  %s-%s-${options.mac ? 'mac-arm64.dmg' : 'linux-x64.AppImage'}\\n%s  %s-%s-mac-x64.dmg\\n' "$TEST_DIGEST" "$brand" "$version" "$TEST_DIGEST" "$brand" "$version" >> "$out"
    done;;
- */VoiceStudio-*.AppImage|*/VoiceStudio-*.dmg)
+ */RJ-Eleven-*.AppImage|*/RJ-Eleven-*.dmg|*/VoiceStudio-*.AppImage|*/VoiceStudio-*.dmg)
    [ "$TEST_MISSING" = 0 ] || exit 22
    printf '${payload}' > "$out";;
  *) exit 22;;
@@ -118,7 +118,7 @@ else echo fixture-commit; fi
     `
 printf 'bun %s\\n' "$*" >> "$TEST_ROOT/commands"
 [ "$TEST_BUILD_FAIL" = 0 ] || exit 1
-if [ "$1 $2" = 'run electron-builder' ]; then printf '${payload}' > release/VoiceStudio-1.2.4-linux-x64.AppImage; fi
+if [ "$1 $2" = 'run electron-builder' ]; then printf '${payload}' > release/RJ-Eleven-1.2.4-linux-x64.AppImage; fi
 `,
   );
   shim('cargo', 'exit 0\n');
@@ -236,8 +236,8 @@ test('desktop installation preserves a command already owned by the CLI package'
 
 // Releases up to v0.5.7-beta.3 named their packages VoiceStudio-Electron-*.
 for (const [name, args, version, brand] of [
-  ['latest', [], '1.2.3', 'VoiceStudio'],
-  ['older release', ['--version', 'v1.0.0'], '1.0.0', 'VoiceStudio'],
+  ['latest', [], '1.2.3', 'RJ-Eleven'],
+  ['older release', ['--version', 'v1.0.0'], '1.0.0', 'RJ-Eleven'],
   ['next beta', ['--version', '0.5.7-beta.4'], '0.5.7-beta.4', 'VoiceStudio'],
   ['legacy-named beta', ['--version', '0.5.7-beta.3'], '0.5.7-beta.3', 'VoiceStudio-Electron'],
   ['legacy-named release', ['--version', '0.5.6'], '0.5.6', 'VoiceStudio-Electron'],
@@ -312,7 +312,7 @@ for (const [name, options, asset, intel] of [
     const f = fixture(t, options);
     const r = f.run();
     assert.equal(r.status, 0, r.stderr);
-    assert.match(readFileSync(join(f.root, 'requests'), 'utf8'), new RegExp(`/VoiceStudio-1\\.2\\.3-${asset.replace('.', '\\.')}`));
+    assert.match(readFileSync(join(f.root, 'requests'), 'utf8'), new RegExp(`/RJ-Eleven-1\\.2\\.3-${asset.replace('.', '\\.')}`));
     assert.equal(r.stdout.includes('Intel Mac'), intel);
   });
 }
@@ -336,7 +336,7 @@ test('macOS reports an unreadable disk image clearly and installs nothing', (t) 
   const f = fixture(t, { mac: true, attachFails: true });
   const r = f.run();
   assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /Could not open the disk image VoiceStudio-1\.2\.3-mac-arm64\.dmg/);
+  assert.match(r.stderr, /Could not open the disk image RJ-Eleven-1\.2\.3-mac-arm64\.dmg/);
   assert.equal(existsSync(join(f.home, 'Applications/VoiceStudio.app')), false);
 });
 

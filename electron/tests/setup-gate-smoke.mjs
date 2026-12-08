@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from '../../config/app-config.mjs';
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
@@ -103,7 +104,7 @@ try {
   await next.waitFor();
   assert.ok(await next.isDisabled());
   await page.getByRole('button', { name: 'Re-check', exact: true }).waitFor();
-  assert.ok(await page.getByRole('heading', { name: 'VoiceStudio', exact: true }).isVisible());
+  assert.ok(await page.getByRole('heading', { name: PRODUCT_NAME, exact: true }).isVisible());
   partialPreflight = false;
   await page.getByRole('button', { name: 'Re-check', exact: true }).click();
   await page.getByText('Fixture memory result').waitFor();

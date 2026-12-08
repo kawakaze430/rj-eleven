@@ -28,7 +28,6 @@ env:
 
 jobs:
   validate:
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.repository == 'VoiceStudio-Labs/VoiceStudio') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,7 +60,6 @@ jobs:
           fi
 
   package:
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.repository == 'VoiceStudio-Labs/VoiceStudio') }}
     needs: validate
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 70
@@ -228,7 +226,6 @@ jobs:
             electron/release/authenticode-win32-${{ matrix.arch }}.json
 
   handoff:
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.repository == 'VoiceStudio-Labs/VoiceStudio') }}
     needs: package
     runs-on: ubuntu-latest
     steps:
@@ -270,7 +267,7 @@ jobs:
           path: microsoft-store-handoff
 
   stage:
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.repository == 'VoiceStudio-Labs/VoiceStudio') && (inputs.stage_package_urls == true) }}
+    if: inputs.stage_package_urls == true
     needs: handoff
     runs-on: ubuntu-latest
     permissions:

@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   play-internal:
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.repository == 'VoiceStudio-Labs/VoiceStudio') && (github.ref == 'refs/heads/main') }}
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     # Holds the Play secrets; restrict it to `main` in repository settings.

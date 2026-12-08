@@ -525,7 +525,7 @@ jobs:
   # ones that did not. A release still needs every leg.
   release:
     needs: [validate, package, mobile]
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.repository == 'VoiceStudio-Labs/VoiceStudio') && (success() || (inputs.rehearsal == true && !cancelled() && needs.validate.result == 'success') || (inputs.phones_later == true && !cancelled() && needs.validate.result == 'success' && needs.package.result == 'success' && needs.mobile.result == 'skipped')) }}
+    if: ${{ success() || (inputs.rehearsal == true && !cancelled() && needs.validate.result == 'success') || (inputs.phones_later == true && !cancelled() && needs.validate.result == 'success' && needs.package.result == 'success' && needs.mobile.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

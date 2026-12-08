@@ -27,13 +27,13 @@ if ($Uninstall) { $mode = 'uninstall' }
 if ($mode -eq 'uninstall') {
     if ($Main -or $Source -or $vsVersion) { throw 'Uninstall cannot be combined with installation options; clear VOICESTUDIO_VERSION first.' }
     $keys = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
-    $entries = @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^VoiceStudio(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' })
+    $entries = @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^RJ Eleven(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' })
     foreach ($entry in $entries) {
         $command = [string]$entry.UninstallString
         if ($command -notmatch '^"([^"]+\.exe)"(?:\s+(/currentuser|/allusers))?\s*$') { continue }
         $exe = $Matches[1]
         $scope = $Matches[2]
-        if ((Split-Path $exe -Leaf) -ne 'Uninstall VoiceStudio.exe' -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
+        if ((Split-Path $exe -Leaf) -ne 'Uninstall RJ Eleven.exe' -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
         $launch = @{ FilePath = $exe; Wait = $true; PassThru = $true }
         $arguments = @()
         if ($scope) { $arguments += $scope }
@@ -103,7 +103,8 @@ try {
     }
     # Releases up to v0.5.7-beta.3 named their installers VoiceStudio-Electron-*;
     # keep pinned installs of those versions working.
-    $prefix = if ($vsVersion -match '^(0\.[0-4]\.|0\.5\.[0-6](-|$)|0\.5\.7-beta\.[1-3]$)') { 'VoiceStudio-Electron' } else { 'VoiceStudio' }
+    $prefix = if ($vsVersion -match '^(0\.[0-4]\.|0\.5\.[0-6](-|$)|0\.5\.7-beta\.[1-3]$)') { 'VoiceStudio-Electron' } elseif ($vsVersion -match '^0\.5\.[7-9](-|$)') { 'VoiceStudio' } else { 'RJ-Eleven' }
+    if ($mode -eq 'main') { $prefix = 'RJ-Eleven' }
     $asset = "$prefix-$vsVersion-win-x64.exe"
     if ($onArm -and $mode -eq 'main') { $asset = "$prefix-$vsVersion-win-arm64.exe" }
     $package = Join-Path $packageDir $asset
@@ -143,7 +144,7 @@ try {
     if ($Silent) { $launch.ArgumentList = @('/S') }
     $process = Start-Process @launch
     if ($process.ExitCode -notin @(0, 3010)) { throw "Setup failed or was cancelled (exit $($process.ExitCode))." }
-    Write-Output 'Electron installed. Open VoiceStudio to configure the backend and choose models.'
+    Write-Output 'Electron installed. Open RJ Eleven to configure the backend and choose models.'
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -143,7 +143,9 @@ def test_called_workflows_publish_nothing_in_a_rehearsal():
     # The only job there that writes is for mobile-v* tag pushes.
     for job_name, s in _publishing_steps(called):
         assert job_name == "release"
-    assert called["jobs"]["release"]["if"] == "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/mobile-v')"
+    condition = called["jobs"]["release"]["if"]
+    assert "github.repository == 'VoiceStudio-Labs/VoiceStudio'" in condition
+    assert "(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/mobile-v'))" in condition
     assert not _publishing_steps(workflow("build-omnivoice-tts.yml"))
 
 

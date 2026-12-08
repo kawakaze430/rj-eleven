@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { ARTIFACT_PREFIX, RELEASE_REPOSITORY } from '../../config/app-config.mjs';
 
 import config, { distributionPackaging } from '../electron-builder.config.mjs';
 import metadata from '../../store/metadata.json' with { type: 'json' };
 
-test('names direct downloads VoiceStudio-<version>-<os>-<arch> without an Electron label', () => {
-  assert.equal(config.artifactName, 'VoiceStudio-${version}-${os}-${arch}.${ext}');
-  assert.equal(config.linux.artifactName, 'VoiceStudio-${version}-linux-x64.${ext}');
+test('names direct downloads with the configured artifact prefix without an Electron label', () => {
+  assert.equal(config.artifactName, `${ARTIFACT_PREFIX}-\${version}-\${os}-\${arch}.\${ext}`);
+  assert.equal(config.linux.artifactName, `${ARTIFACT_PREFIX}-\${version}-linux-x64.\${ext}`);
 });
 
 test('keeps direct Linux packaging and its updater unchanged', () => {
@@ -16,7 +17,7 @@ test('keeps direct Linux packaging and its updater unchanged', () => {
   assert.equal(packaging.snapcraft, undefined);
   assert.deepEqual(packaging.publish, {
     provider: 'generic',
-    url: 'https://github.com/VoiceStudio-Labs/VoiceStudio/releases/latest/download',
+    url: `https://github.com/${RELEASE_REPOSITORY}/releases/latest/download`,
     channel: `electron-stable-${process.platform}-${process.arch}`,
     // GitHub release downloads reject multi-range requests; patch updates need single ranges.
     useMultipleRangeRequest: false,

@@ -17,7 +17,8 @@ def _desktop_entry():
 def test_desktop_entry_matches_app_identity():
     name = json.loads((ROOT / "config/app.json").read_text(encoding="utf-8"))["productName"]
     filename, fields = _desktop_entry()
-    assert filename == f"{name}.desktop"
+    # Keep the desktop entry ID for existing launcher pins.
+    assert filename == "VoiceStudio.desktop"
     assert fields["Name"] == name
     assert fields["StartupWMClass"] == name
 

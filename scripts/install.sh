@@ -63,7 +63,7 @@ if [ -n "${VOICESTUDIO_INSTALL_DIR:-}" ]; then
     [ -d "$VOICESTUDIO_INSTALL_DIR" ] && [ -w "$VOICESTUDIO_INSTALL_DIR" ] || die 'Custom install directory must exist and be writable.'
 fi
 require_closed() {
-    if have pgrep && { pgrep -f '/VoiceStudio[.]app/Contents/MacOS/VoiceStudio([[:space:]]|$)' >/dev/null 2>&1 || pgrep -x VoiceStudio >/dev/null 2>&1 || pgrep -f '(^|/)voicestudio-(electron|desktop)([[:space:]]|$)' >/dev/null 2>&1; }; then
+    if have pgrep && { pgrep -f '/VoiceStudio[.]app/Contents/MacOS/VoiceStudio([[:space:]]|$)' >/dev/null 2>&1 || pgrep -x VoiceStudio >/dev/null 2>&1 || pgrep -x 'RJ Eleven' >/dev/null 2>&1 || pgrep -f '(^|/)voicestudio-(electron|desktop)([[:space:]]|$)' >/dev/null 2>&1; }; then
         die 'Quit VoiceStudio completely (macOS: Command-Q), then run this command again. No app files were changed.'
     fi
 }
@@ -289,8 +289,10 @@ fi
 # keep pinned installs of those versions working.
 case "$VS_VERSION" in
     0.[0-4].*|0.5.[0-6]|0.5.[0-6]-*|0.5.7-beta.[1-3]) ASSET_PREFIX=VoiceStudio-Electron ;;
-    *) ASSET_PREFIX=VoiceStudio ;;
+    0.5.[7-9]|0.5.[7-9]-*) ASSET_PREFIX=VoiceStudio ;;
+    *) ASSET_PREFIX=RJ-Eleven ;;
 esac
+[ "$MODE" != main ] || ASSET_PREFIX=RJ-Eleven
 case "$OS" in
     mac) ASSET="$ASSET_PREFIX-$VS_VERSION-mac-$ARCH.dmg" ;;
     linux) ASSET="$ASSET_PREFIX-$VS_VERSION-linux-x64.AppImage" ;;
@@ -314,8 +316,10 @@ if [ "$OS" = mac ]; then
     MOUNT="$WORK/mount"
     mkdir "$MOUNT"
     hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" "$PACKAGE" >/dev/null || die "Could not open the disk image $ASSET (checksum was verified). Free some disk space and retry."
-    [ -d "$MOUNT/VoiceStudio.app" ] || die 'VoiceStudio.app is missing from the disk image.'
-    install_app "$MOUNT/VoiceStudio.app"
+    if [ "$ASSET_PREFIX" = RJ-Eleven ]; then bundle_name='RJ Eleven.app'
+    else bundle_name=VoiceStudio.app; fi
+    [ -d "$MOUNT/$bundle_name" ] || die "$bundle_name is missing from the disk image."
+    install_app "$MOUNT/$bundle_name"
 else
     install_app "$PACKAGE"
 fi

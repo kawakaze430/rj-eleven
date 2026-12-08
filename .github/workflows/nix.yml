@@ -44,6 +44,7 @@ on:
       - 'docs/licensing/model-license-data.json'
       - '.github/workflows/nix.yml'
   merge_group:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -56,6 +57,7 @@ concurrency:
 jobs:
   flake:
     name: Evaluate and build the flake
+    if: (github.event_name == 'workflow_dispatch' || github.repository == 'VoiceStudio-Labs/VoiceStudio')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

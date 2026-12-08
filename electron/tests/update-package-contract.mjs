@@ -5,6 +5,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ARTIFACT_PREFIX, RELEASE_REPOSITORY } from '../../config/app-config.mjs';
 
 const electronRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -104,8 +105,8 @@ assert.equal(hashes.sha512, fileSha, 'Update metadata SHA-512 matches artifact b
 const osToken = platform === 'win32' ? 'win' : platform === 'darwin' ? 'mac' : 'linux';
 const artifactBrand =
   process.env.VOICESTUDIO_DISTRIBUTION === 'microsoft-store'
-    ? 'VoiceStudio-MicrosoftStore'
-    : 'VoiceStudio';
+    ? `${ARTIFACT_PREFIX}-MicrosoftStore`
+    : ARTIFACT_PREFIX;
 assert(
   fileUrl.startsWith(`${artifactBrand}-${expectedVersion}-${osToken}-${arch}.`),
   'Update artifact preserves the branded version/platform/architecture name',
@@ -132,9 +133,10 @@ if (platform === 'win32') {
   // Stable images follow the latest stable release. A beta image is pinned to its
   // own tag: `latest` skips prereleases and could roll it back to an older stable.
   const updateRelease = channel.startsWith('electron-beta-') ? `v${version}` : 'latest';
+  const [releaseOwner, releaseRepo] = RELEASE_REPOSITORY.split('/');
   assert.equal(
     updateInfo,
-    `gh-releases-zsync|VoiceStudio-Labs|VoiceStudio|${updateRelease}|VoiceStudio-*-linux-x64.AppImage.zsync`,
+    `gh-releases-zsync|${releaseOwner}|${releaseRepo}|${updateRelease}|${ARTIFACT_PREFIX}-*-linux-x64.AppImage.zsync`,
     'External AppImage updaters follow the channel their image was built for',
   );
   const control = `${artifactPath}.zsync`;
@@ -142,7 +144,7 @@ if (platform === 'win32') {
   const header = readFileSync(control).subarray(0, 4096).toString('utf8');
   assert(
     header.includes(
-      `URL: https://github.com/VoiceStudio-Labs/VoiceStudio/releases/download/v${expectedVersion}/${fileUrl}\n`,
+      `URL: https://github.com/${RELEASE_REPOSITORY}/releases/download/v${expectedVersion}/${fileUrl}\n`,
     ),
     'zsync downloads the matching release artifact',
   );

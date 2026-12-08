@@ -77,3 +77,10 @@ def test_a_documentation_only_change_passes_with_every_job_skipped(cla):
     # ...but not with a job that ran anyway, nor when detection itself failed.
     assert _gate(**(skipped | {"RELEASE_SMOKE": "success"}), RUNTIME_NEEDED="false") != 0
     assert _gate(**skipped, RUNTIME_NEEDED="false", CHANGES_RESULT="failure") != 0
+
+
+def test_standalone_push_requires_core_jobs_and_only_skips_packaging():
+    skipped = {name: "skipped" for name in ("INSTALLER", "NATIVE_PACKAGE", "DESKTOP_UI", "RELEASE_SMOKE")}
+    assert _gate(**skipped, PACKAGING_EXPECTED="false") == 0
+    assert _gate(**(skipped | {"NATIVE_PACKAGE": "failure"}), PACKAGING_EXPECTED="false") != 0
+    assert _gate(**skipped, PACKAGING_EXPECTED="false", ELECTRON="failure") != 0

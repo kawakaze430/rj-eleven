@@ -89,5 +89,5 @@ test('the smoke server turns off the GitHub star fetch, so no smoke reaches the 
     join(dir, '../src/renderer/src/components/app-shell/github-star.tsx'),
     'utf8',
   );
-  assert.match(badge, /enabled: import\.meta\.env\.VITE_PREVIEW_OFFLINE !== '1'/);
+  assert.match(badge, /enabled:\s*import\.meta\.env\.VITE_RJ_ELEVEN_GITHUB_STARS === '1'\s*&&\s*import\.meta\.env\.VITE_PREVIEW_OFFLINE !== '1'/);
 });

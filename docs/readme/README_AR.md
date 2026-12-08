@@ -1,8 +1,5 @@
 <div align="center">
-  <h1><sub><img src="../../docs/logo.png" alt="" width="36" height="36" /></sub> VoiceStudio</h1>
-  <p>
-    <a href="https://trendshift.io/repositories/28176?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-28176" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/28176" alt="شارة Trendshift توضح مكان تصنيف VoiceStudio بين المستودعات الشائعة" width="220" height="48" /></a>
-  </p>
+  <h1><sub><img src="../../docs/logo.png" alt="" width="36" height="36" /></sub> RJ Eleven</h1>
   <p>
     <strong>🎉 <a href="https://github.com/VoiceStudio-Labs/VoiceStudio/stargazers">100,000 نجمة على GitHub — شكرًا لكم!</a></strong>
   </p>
@@ -26,10 +23,9 @@
   <!-- README_LANGUAGES_END -->
 
   <p>
-    <a href="https://github.com/VoiceStudio-Labs/VoiceStudio/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/VoiceStudio-Labs/VoiceStudio/ci.yml?branch=main&amp;style=flat-square&amp;label=build&amp;labelColor=27272a" alt="CI" /></a>
+    <a href="https://github.com/kawakaze430/rj-eleven/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kawakaze430/rj-eleven/ci.yml?branch=main&amp;style=flat-square&amp;label=build&amp;labelColor=27272a" alt="CI" /></a>
     <a href="https://github.com/VoiceStudio-Labs/VoiceStudio/releases/latest"><img src="https://img.shields.io/github/v/release/VoiceStudio-Labs/VoiceStudio?style=flat-square&amp;labelColor=27272a&amp;color=52525b" alt="أحدث إصدار" /></a>
     <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-52525b?style=flat-square&amp;labelColor=27272a" alt="AGPL-3.0" /></a>
-    <a href="https://supermetry.com"><img src="https://app.supermetry.com/px/zfjiv7psp4ed.svg?c=VoiceStudio" alt="المشاهدات" /></a>
     <a href="https://discord.gg/bzQavDfVV9"><img src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?style=flat-square&amp;logo=discord&amp;logoColor=white" alt="Join Discord" /></a>
   </p>
   <p>
@@ -181,7 +177,8 @@ brew install --cask debpalash/tap/voicestudio
 <summary>المثبت بأمر واحد</summary>
 
 ```sh
-curl -fsSL https://voicestudio.sh/install | sh
+curl -fsSLo install-rj-eleven.sh https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.sh
+sh ./install-rj-eleven.sh
 ```
 
 </details>
@@ -214,7 +211,8 @@ curl -fsSL https://voicestudio.sh/install | sh
 **مستقر · x64**<br />Windows 10/11 x64 · NVIDIA CUDA · AMD ROCm (اختياري) · وحدة المعالجة المركزية.
 
 ```powershell
-irm https://voicestudio.sh/install.ps1 | iex
+Invoke-WebRequest https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.ps1 -OutFile install-rj-eleven.ps1
+.\install-rj-eleven.ps1
 ```
 
 [تنزيل مثبت Windows](https://github.com/VoiceStudio-Labs/VoiceStudio/releases/latest) · [الدليل](../../docs/install/windows.md) · [AMD ROCm](../../docs/install/windows-rocm.md)
@@ -245,7 +243,8 @@ irm https://voicestudio.sh/install.ps1 | iex
 <summary>المثبت بأمر واحد</summary>
 
 ```sh
-curl -fsSL https://voicestudio.sh/install | sh
+curl -fsSLo install-rj-eleven.sh https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.sh
+sh ./install-rj-eleven.sh
 ```
 
 </details>
@@ -460,12 +459,15 @@ iOS / iPadOS 17+ · معاينة · على الجهاز، دون اتصال با
 <summary><strong>المزيد من خيارات التثبيت</strong>: إصدار محدد، رئيسي حالي، إلغاء التثبيت، من المصدر، باستخدام وكيل ترميز</summary>
 
 ```sh
-curl -fsSL https://voicestudio.sh/install | sh -s -- --version X.Y.Z   # a specific release
-curl -fsSL https://voicestudio.sh/install | sh -s -- --main            # build current main
-curl -fsSL https://voicestudio.sh/install | sh -s -- --uninstall       # remove the app, keep your data
+curl -fsSLo install-rj-eleven.sh https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.sh
+sh ./install-rj-eleven.sh --version X.Y.Z   # a specific release
+curl -fsSLo install-rj-eleven.sh https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.sh
+sh ./install-rj-eleven.sh --main            # build current main
+curl -fsSLo install-rj-eleven.sh https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.sh
+sh ./install-rj-eleven.sh --uninstall       # remove the app, keep your data
 ```
 
-إذا تعذر الوصول إلى `voicestudio.sh`، فقم بتشغيل البرنامج النصي مباشرة من المستودع: `curl -fsSL https://raw.githubusercontent.com/VoiceStudio-Labs/VoiceStudio/main/scripts/install.sh | sh`. المتطلبات الأساسية والسلوك: [دليل التثبيت](../../docs/install/script.md).
+إذا تعذر الوصول إلى `voicestudio.sh`، فقم بتشغيل البرنامج النصي مباشرة من المستودع: `sh scripts/install.sh --main`. المتطلبات الأساسية والسلوك: [دليل التثبيت](../../docs/install/script.md).
 
 **من المصدر**
 

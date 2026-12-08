@@ -16,7 +16,7 @@ import {
   omnivoiceTtsSlug,
   readManifest,
 } from '../omnivoice-tts-bundle.mjs';
-import { APP_ID, PRODUCT_NAME } from '../../config/app-config.mjs';
+import { APP_ID, ARTIFACT_PREFIX, PRODUCT_NAME } from '../../config/app-config.mjs';
 import { verifyMediaInventory, verifyRuntimeInventory } from '../mas-runtime-bundle.mjs';
 import { DISTRIBUTION_PROFILE, DISTRIBUTION_TARGET } from '../../config/distributions.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -119,8 +119,8 @@ const storeLabel = {
 }[DISTRIBUTION_TARGET];
 assert.equal(
   config.artifactName,
-  `${PRODUCT_NAME}-${storeLabel ?? ''}\${version}-\${os}-\${arch}.\${ext}`,
-  'Direct downloads are VoiceStudio-<version>-<os>-<arch>; store packages stay labelled',
+  `${ARTIFACT_PREFIX}-${storeLabel ?? ''}\${version}-\${os}-\${arch}.\${ext}`,
+  'Direct downloads use the artifact prefix; store packages stay labelled',
 );
 assert.equal(
   config.extraMetadata.voicestudioDistribution,

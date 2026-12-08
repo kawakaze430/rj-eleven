@@ -161,7 +161,7 @@ def test_workflow_runs_main_policy_on_schedule_or_owner_request_with_privileged_
     checkout, run = job["steps"]
     assert re.fullmatch(r"actions/checkout@[0-9a-f]{40}", checkout["uses"])
     assert checkout["with"] == {"fetch-depth": "0", "persist-credentials": "false"}
-    assert job["if"] == "github.ref == 'refs/heads/main'"
+    assert job["if"] == "${{ github.repository == 'VoiceStudio-Labs/VoiceStudio' && (github.ref == 'refs/heads/main') }}"
     assert run["run"] == "python3 .github/scripts/identity_check.py"
     assert run["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
     assert 'tar -c' not in run["run"]  # no bootstrap path through PR-owned policy

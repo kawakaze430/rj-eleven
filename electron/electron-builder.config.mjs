@@ -14,7 +14,7 @@ import { assertBundleSymlinks } from './packaging/bundle-symlinks.mjs';
 import { finalizeOmnivoiceTts, omnivoiceTtsResources, signMac } from './omnivoice-tts-bundle.mjs';
 import { repairSnapArtifacts } from './snap-template-payload.mjs';
 import { signMasRuntime } from './mas-runtime-bundle.mjs';
-import { APP_ID, PRODUCT_NAME } from '../config/app-config.mjs';
+import { APP_ID, ARTIFACT_PREFIX, PRODUCT_NAME, RELEASE_REPOSITORY } from '../config/app-config.mjs';
 import { DISTRIBUTION_PROFILE, DISTRIBUTION_TARGET } from '../config/distributions.mjs';
 import { writeSupermetryConfig } from '../config/supermetry-app.mjs';
 
@@ -40,7 +40,7 @@ const artifactLabel = {
   'microsoft-store': 'MicrosoftStore',
   'mac-app-store': 'MacAppStore',
 }[DISTRIBUTION_TARGET];
-const artifactPrefix = [PRODUCT_NAME.replace(/[^A-Za-z0-9]+/g, '-'), artifactLabel]
+const artifactPrefix = [ARTIFACT_PREFIX, artifactLabel]
   .filter(Boolean)
   .join('-');
 // Stable and Beta are the Electron update feeds (Beta = `-beta.N` prereleases,
@@ -55,7 +55,7 @@ if (
 ) {
   throw new Error(`Unsupported Electron update channel: ${updateChannel}`);
 }
-const updateUrl = 'https://github.com/kawakaze430/rj-eleven/releases/latest/download';
+const updateUrl = `https://github.com/${RELEASE_REPOSITORY}/releases/latest/download`;
 
 export function distributionPackaging(target = DISTRIBUTION_TARGET) {
   if (target === 'snap-store') {

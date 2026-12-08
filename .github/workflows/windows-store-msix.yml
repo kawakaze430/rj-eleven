@@ -21,6 +21,7 @@ permissions:
 
 jobs:
   package:
+    if: (github.event_name == 'workflow_dispatch' || github.repository == 'VoiceStudio-Labs/VoiceStudio')
     runs-on: windows-2022
     outputs:
       stable: ${{ steps.source.outputs.stable }}

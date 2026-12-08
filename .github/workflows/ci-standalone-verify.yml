@@ -34,8 +34,7 @@ jobs:
           version: '0.12.13'
       - name: Install CPU dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg libsndfile1
+          bash .github/scripts/apt-retry.sh install ffmpeg libsndfile1
           uv sync --locked --no-group cuda --group cpu
       - name: Verify wheels, lint changed backend modules and run CPU tests
         env:

@@ -15,6 +15,8 @@ function requiredPort(value, key) {
 }
 
 export const PRODUCT_NAME = requiredString(rawConfig.productName, "productName");
+export const RELEASE_REPOSITORY = "kawakaze430/rj-eleven";
+export const ARTIFACT_PREFIX = PRODUCT_NAME.replace(/[^A-Za-z0-9]+/g, '-');
 export const APP_ID = requiredString(rawConfig.appId, "appId");
 export const DEFAULT_BACKEND_PORT = requiredPort(rawConfig.ports?.backend, "backend");
 export const DEFAULT_WEB_PORT = requiredPort(rawConfig.ports?.web, "web");

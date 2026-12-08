@@ -1,8 +1,5 @@
 <div align="center">
-  <h1><sub><img src="../../docs/logo.png" alt="" width="36" height="36" /></sub> VoiceStudio</h1>
-  <p>
-    <a href="https://trendshift.io/repositories/28176?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-28176" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/28176" alt="Lencana pergeseran tren menunjukkan peringkat VoiceStudio di antara repositori yang sedang tren" width="220" height="48" /></a>
-  </p>
+  <h1><sub><img src="../../docs/logo.png" alt="" width="36" height="36" /></sub> RJ Eleven</h1>
   <p>
     <strong>🎉 <a href="https://github.com/VoiceStudio-Labs/VoiceStudio/stargazers">100.000 bintang GitHub — terima kasih!</a></strong>
   </p>
@@ -26,10 +23,9 @@
   <!-- README_LANGUAGES_END -->
 
   <p>
-    <a href="https://github.com/VoiceStudio-Labs/VoiceStudio/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/VoiceStudio-Labs/VoiceStudio/ci.yml?branch=main&amp;style=flat-square&amp;label=build&amp;labelColor=27272a" alt="CI" /></a>
+    <a href="https://github.com/kawakaze430/rj-eleven/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kawakaze430/rj-eleven/ci.yml?branch=main&amp;style=flat-square&amp;label=build&amp;labelColor=27272a" alt="CI" /></a>
     <a href="https://github.com/VoiceStudio-Labs/VoiceStudio/releases/latest"><img src="https://img.shields.io/github/v/release/VoiceStudio-Labs/VoiceStudio?style=flat-square&amp;labelColor=27272a&amp;color=52525b" alt="Rilis terbaru" /></a>
     <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-52525b?style=flat-square&amp;labelColor=27272a" alt="AGPL-3.0" /></a>
-    <a href="https://supermetry.com"><img src="https://app.supermetry.com/px/zfjiv7psp4ed.svg?c=VoiceStudio" alt="tayangan" /></a>
     <a href="https://discord.gg/bzQavDfVV9"><img src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?style=flat-square&amp;logo=discord&amp;logoColor=white" alt="Join Discord" /></a>
   </p>
   <p>
@@ -181,7 +177,8 @@ Unduh DMG untuk Mac Anda, buka dan seret VoiceStudio ke dalam Aplikasi.
 <summary>Pemasang satu perintah</summary>
 
 ```sh
-curl -fsSL https://voicestudio.sh/install | sh
+curl -fsSLo install-rj-eleven.sh https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.sh
+sh ./install-rj-eleven.sh
 ```
 
 </details>
@@ -214,7 +211,8 @@ UI aplikasi berjalan pada Intel; sambungkan ke backend VoiceStudio di komputer l
 **Stabil · x64**<br />Windows 10/11 x64 · NVIDIA CUDA · AMD ROCm (opt-in) · CPU.
 
 ```powershell
-irm https://voicestudio.sh/install.ps1 | iex
+Invoke-WebRequest https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.ps1 -OutFile install-rj-eleven.ps1
+.\install-rj-eleven.ps1
 ```
 
 [Unduh penginstal Windows](https://github.com/VoiceStudio-Labs/VoiceStudio/releases/latest) · [Panduan](../../docs/install/windows.md) · [AMD ROCm](../../docs/install/windows-rocm.md)
@@ -245,7 +243,8 @@ UI aplikasi asli; backend Python x64 berjalan di bawah emulasi pada CPU.
 <summary>Pemasang satu perintah</summary>
 
 ```sh
-curl -fsSL https://voicestudio.sh/install | sh
+curl -fsSLo install-rj-eleven.sh https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.sh
+sh ./install-rj-eleven.sh
 ```
 
 </details>
@@ -460,12 +459,15 @@ Instal menggunakan opsi di atas. Kemudian buka **Kloning suara**, pilih suara at
 <summary><strong>Opsi pemasangan lainnya</strong>: versi tertentu, versi utama saat ini, uninstall, dari sumber, dengan agen pengkodean</summary>
 
 ```sh
-curl -fsSL https://voicestudio.sh/install | sh -s -- --version X.Y.Z   # a specific release
-curl -fsSL https://voicestudio.sh/install | sh -s -- --main            # build current main
-curl -fsSL https://voicestudio.sh/install | sh -s -- --uninstall       # remove the app, keep your data
+curl -fsSLo install-rj-eleven.sh https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.sh
+sh ./install-rj-eleven.sh --version X.Y.Z   # a specific release
+curl -fsSLo install-rj-eleven.sh https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.sh
+sh ./install-rj-eleven.sh --main            # build current main
+curl -fsSLo install-rj-eleven.sh https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.sh
+sh ./install-rj-eleven.sh --uninstall       # remove the app, keep your data
 ```
 
-Jika `voicestudio.sh` tidak dapat dijangkau, jalankan skrip langsung dari repositori: `curl -fsSL https://raw.githubusercontent.com/VoiceStudio-Labs/VoiceStudio/main/scripts/install.sh | sh`. Prasyarat dan perilaku: [panduan penginstal](../../docs/install/script.md).
+Jika `voicestudio.sh` tidak dapat dijangkau, jalankan skrip langsung dari repositori: `sh scripts/install.sh --main`. Prasyarat dan perilaku: [panduan penginstal](../../docs/install/script.md).
 
 **Dari sumber**
 

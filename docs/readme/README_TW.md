@@ -1,8 +1,5 @@
 <div align="center">
-  <h1><sub><img src="../../docs/logo.png" alt="" width="36" height="36" /></sub> VoiceStudio</h1>
-  <p>
-    <a href="https://trendshift.io/repositories/28176?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-28176" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/28176" alt="VoiceStudio 在 Trendshift 上的熱度排名徽章" width="220" height="48" /></a>
-  </p>
+  <h1><sub><img src="../../docs/logo.png" alt="" width="36" height="36" /></sub> RJ Eleven</h1>
   <p>
     <strong>🎉 <a href="https://github.com/VoiceStudio-Labs/VoiceStudio/stargazers">GitHub Star 突破 10 萬，感謝大家！</a></strong>
   </p>
@@ -26,10 +23,9 @@
   <!-- README_LANGUAGES_END -->
 
   <p>
-    <a href="https://github.com/VoiceStudio-Labs/VoiceStudio/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/VoiceStudio-Labs/VoiceStudio/ci.yml?branch=main&amp;style=flat-square&amp;label=build&amp;labelColor=27272a" alt="CI 構建狀態" /></a>
+    <a href="https://github.com/kawakaze430/rj-eleven/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kawakaze430/rj-eleven/ci.yml?branch=main&amp;style=flat-square&amp;label=build&amp;labelColor=27272a" alt="CI 構建狀態" /></a>
     <a href="https://github.com/VoiceStudio-Labs/VoiceStudio/releases/latest"><img src="https://img.shields.io/github/v/release/VoiceStudio-Labs/VoiceStudio?style=flat-square&amp;labelColor=27272a&amp;color=52525b" alt="最新版本" /></a>
     <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-52525b?style=flat-square&amp;labelColor=27272a" alt="AGPL-3.0 許可證" /></a>
-    <a href="https://supermetry.com"><img src="https://app.supermetry.com/px/zfjiv7psp4ed.svg?c=VoiceStudio" alt="訪問量" /></a>
     <a href="https://discord.gg/bzQavDfVV9"><img src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?style=flat-square&amp;logo=discord&amp;logoColor=white" alt="Join Discord" /></a>
   </p>
   <p>
@@ -181,7 +177,8 @@ brew install --cask debpalash/tap/voicestudio
 <summary>一條命令安裝</summary>
 
 ```sh
-curl -fsSL https://voicestudio.sh/install | sh
+curl -fsSLo install-rj-eleven.sh https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.sh
+sh ./install-rj-eleven.sh
 ```
 
 </details>
@@ -214,7 +211,8 @@ Intel Mac 可執行應用介面；請連線另一臺電腦上的 VoiceStudio 後
 **穩定版 · x64**<br />Windows 10/11 x64 · NVIDIA CUDA · AMD ROCm（需主動啟用）· CPU。
 
 ```powershell
-irm https://voicestudio.sh/install.ps1 | iex
+Invoke-WebRequest https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.ps1 -OutFile install-rj-eleven.ps1
+.\install-rj-eleven.ps1
 ```
 
 [下載 Windows 安裝程式](https://github.com/VoiceStudio-Labs/VoiceStudio/releases/latest) · [指南](../../docs/install/windows.md) · [AMD ROCm](../../docs/install/windows-rocm.md)
@@ -245,7 +243,8 @@ irm https://voicestudio.sh/install.ps1 | iex
 <summary>一條命令安裝</summary>
 
 ```sh
-curl -fsSL https://voicestudio.sh/install | sh
+curl -fsSLo install-rj-eleven.sh https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.sh
+sh ./install-rj-eleven.sh
 ```
 
 </details>
@@ -460,13 +459,16 @@ iOS / iPadOS 17+ · 預覽版 · 下載模型後可在裝置上離線執行。
 <summary><strong>更多安裝方式</strong>：指定版本、當前 main、解除安裝、從原始碼安裝、透過編碼智慧體安裝</summary>
 
 ```sh
-curl -fsSL https://voicestudio.sh/install | sh -s -- --version X.Y.Z   # 安裝指定版本
-curl -fsSL https://voicestudio.sh/install | sh -s -- --main            # 構建當前 main
-curl -fsSL https://voicestudio.sh/install | sh -s -- --uninstall       # 解除安裝應用，保留資料
+curl -fsSLo install-rj-eleven.sh https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.sh
+sh ./install-rj-eleven.sh --version X.Y.Z   # 安裝指定版本
+curl -fsSLo install-rj-eleven.sh https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.sh
+sh ./install-rj-eleven.sh --main            # 構建當前 main
+curl -fsSLo install-rj-eleven.sh https://raw.githubusercontent.com/kawakaze430/rj-eleven/main/scripts/install.sh
+sh ./install-rj-eleven.sh --uninstall       # 解除安裝應用，保留資料
 ```
 
 如果無法訪問 `voicestudio.sh`，可直接從倉庫執行指令碼：
-`curl -fsSL https://raw.githubusercontent.com/VoiceStudio-Labs/VoiceStudio/main/scripts/install.sh | sh`。
+`sh scripts/install.sh --main`。
 前置要求與指令碼行為：[安裝指令碼說明](../../docs/install/script.md)。
 
 **從原始碼安裝**

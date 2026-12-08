@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { PRODUCT_NAME } from '../../../config/app-config.mjs';
 import {
   createMacApplicationMenuTemplate,
   installAppIdentity,
@@ -14,13 +15,13 @@ describe('installAppIdentity', () => {
     installAppIdentity({ setName });
 
     expect(setName).toHaveBeenCalledOnce();
-    expect(setName).toHaveBeenCalledWith('VoiceStudio');
+    expect(setName).toHaveBeenCalledWith(PRODUCT_NAME);
   });
 
-  it('defines the complete native macOS menu with VoiceStudio app labels', () => {
+  it('defines the complete native macOS menu with configured app labels', () => {
     const template = createMacApplicationMenuTemplate();
 
-    expect(template[0]).toMatchObject({ label: 'VoiceStudio' });
+    expect(template[0]).toMatchObject({ label: PRODUCT_NAME });
     expect(template[0]?.submenu).toEqual(
       expect.arrayContaining([{ role: 'about' }, { role: 'hide' }, { role: 'quit' }]),
     );
@@ -54,7 +55,7 @@ describe('installAppIdentity', () => {
     installMacApplicationMenu(application, menu, '0.5.6');
 
     expect(application.setAboutPanelOptions).toHaveBeenCalledWith({
-      applicationName: 'VoiceStudio',
+      applicationName: PRODUCT_NAME,
       applicationVersion: '0.5.6',
       version: '0.5.6',
     });

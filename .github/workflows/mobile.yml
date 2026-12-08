@@ -71,7 +71,7 @@ jobs:
 
   android:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.runtime != 'false' }}
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || github.repository == 'VoiceStudio-Labs/VoiceStudio') && needs.changes.outputs.runtime != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     defaults:
@@ -198,7 +198,7 @@ jobs:
 
   ios:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.runtime != 'false' }}
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || github.repository == 'VoiceStudio-Labs/VoiceStudio') && needs.changes.outputs.runtime != 'false' }}
     # Same SDK as the TestFlight upload, so App Store toolchain breaks show up here first.
     runs-on: macos-26
     # Cold simulator/device compilation can exhaust an hour after tests pass, and a

@@ -39,6 +39,7 @@ _ALLOWED_PREFIXES = {
     "docs/readme/": "Translated READMEs and their native language-switcher links.",
 }
 _ALLOWED_FILES = {
+    "voicestudio-gallery/scripts/validate_manifest.py": "Validator vocabulary for Chinese dialect preset tags.",
     "mobile/contract/tts/zipvoice-lexicon.txt": "Pinned multilingual pronunciation data, not UI copy.",
     "electron/src/main/blank-window-guard.ts": "Matches localized window text.",
     "README.md": "Presents translated project copy.",

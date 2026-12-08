@@ -53,6 +53,6 @@ def test_ingest_key_detection_covers_native_and_desktop_keys():
 def test_the_destination_is_a_public_site_id_only():
     config = json.loads((_REPO / "config/analytics.json").read_text(encoding="utf-8"))
     assert set(config) == {"site", "host", "appUrl"}
-    assert re.fullmatch(r"[a-z0-9]{6,32}", config["site"])
+    assert config["site"] == "", "Standalone analytics requires an explicitly configured site"
     assert config["host"] == "https://app.supermetry.com"
     assert config["appUrl"].startswith("https://")

@@ -42,13 +42,13 @@ class _FakeTransport:
 
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch, tmp_path):
-    """Fresh prefs + isolated DATA_DIR + no override + no kill switch, per test,
+    """Fresh prefs, test site, isolated data directory and no kill switch, per test,
     with a fake transport so no test opens a socket."""
     from core import config, prefs
 
     monkeypatch.setattr(prefs, "_PREFS_PATH", str(tmp_path / "prefs.json"))
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
-    monkeypatch.delenv("SUPERMETRY_SITE_ID", raising=False)
+    monkeypatch.setenv("SUPERMETRY_SITE_ID", "fixture2026")
     monkeypatch.delenv("SUPERMETRY_HOST", raising=False)
     monkeypatch.delenv("OMNIVOICE_ANALYTICS_DISABLED", raising=False)
     monkeypatch.delenv("OMNIVOICE_INSTALL_CHANNEL", raising=False)
@@ -70,19 +70,17 @@ def test_off_by_default_even_when_the_build_ships_a_destination(monkeypatch):
     assert analytics.enabled() is False
 
 
-def test_source_builds_have_a_destination_via_the_in_repo_default(monkeypatch):
-    """With no override, the committed public site id is the destination, so
-    source builds get the SAME consent flow as installers. Consent is still the
-    gate: available ≠ enabled."""
-    assert analytics.token_configured() is True  # no override set by _isolate
-    assert analytics.enabled() is False          # …but silence is still not consent
+def test_source_builds_require_a_configured_destination(monkeypatch):
+    monkeypatch.delenv("SUPERMETRY_SITE_ID")
+    assert analytics.token_configured() is False
     analytics.set_opted_in(True)
-    assert analytics.enabled() is True
+    assert analytics.enabled() is False
 
 
 def test_the_env_site_beats_the_shared_config(monkeypatch):
     """A developer's own site overrides the committed one."""
-    assert analytics._destination()["site"] == "oxxxnwyfwhx4"
+    monkeypatch.delenv("SUPERMETRY_SITE_ID")
+    assert analytics._destination() == {}
     monkeypatch.setenv("SUPERMETRY_SITE_ID", "devsite12345")
     assert analytics._destination()["site"] == "devsite12345"
 

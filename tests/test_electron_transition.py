@@ -88,7 +88,8 @@ def test_snap_store_workflow_builds_strict_snap_and_uploads_only_tags_to_candida
 
     upload, promote = jobs["upload"], jobs["promote"]
     assert upload["needs"] == "package"
-    assert upload["if"].startswith("github.ref_type == 'tag' &&")
+    assert "github.ref_type == 'tag' &&" in upload["if"]
+    assert "github.repository == 'VoiceStudio-Labs/VoiceStudio'" in upload["if"]
     assert upload["environment"] == promote["environment"] == "snap-store"
     upload_run = "\n".join(s.get("run", "") for s in upload["steps"])
     assert "set -o pipefail" in upload_run

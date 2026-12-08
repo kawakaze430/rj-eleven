@@ -46,7 +46,7 @@ def test_visible_brand_surfaces_say_voicestudio() -> None:
         assert "OmniVoice Gallery" not in text, path
 
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert "# RJ Eleven" in readme
+    assert re.search(r"<h1>.*RJ Eleven</h1>", readme)
     assert "**OmniVoice** (default)" not in readme
 
 

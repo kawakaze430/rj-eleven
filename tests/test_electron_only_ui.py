@@ -66,7 +66,7 @@ def test_home_keeps_creation_actions_with_open_source_heading():
     assert "<HomeContributors" in about
     for route in ("/clone", "/design", "/dub"):
         assert f"to: '{route}'" in home
-    assert "browser.open('https://voicestudio.sh')" in about
+    assert "browser.open('https://github.com/kawakaze430/rj-eleven')" in about
     assert "PanelLeftOpenIcon" not in home
 
 

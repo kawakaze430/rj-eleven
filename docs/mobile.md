@@ -200,11 +200,11 @@ the phone API remain foreground tasks. Delete a project/job to remove its media.
 Open **Home → Phone speech API**, choose enabled capabilities and a preset or
 saved voice, then start
 it. For another device, enable local network access and use a displayed address.
-Copy the bearer token; it changes whenever you start a new server.
+Set `RJ_ELEVEN_API_KEY` to the bearer token shown on the phone. The token changes whenever you start a new server.
 
 ```sh
 curl http://PHONE_IP:PORT/v1/audio/speech \
-  -H 'Authorization: Bearer YOUR_TOKEN' \
+  -H "Authorization: Bearer ${RJ_ELEVEN_API_KEY}" \
   -H 'Content-Type: application/json' \
   -d '{"input":"Hello from my phone","voice":"default","response_format":"wav"}' \
   --output speech.wav

@@ -37,7 +37,7 @@ def sent(monkeypatch, tmp_path):
 
     monkeypatch.setattr(prefs, "_PREFS_PATH", str(tmp_path / "prefs.json"))
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
-    monkeypatch.delenv("SUPERMETRY_SITE_ID", raising=False)
+    monkeypatch.setenv("SUPERMETRY_SITE_ID", "fixture2026")
     monkeypatch.delenv("OMNIVOICE_ANALYTICS_DISABLED", raising=False)
     monkeypatch.delenv("OMNIVOICE_INSTALL_CHANNEL", raising=False)
     monkeypatch.delenv("OMNIVOICE_SERVER_MODE", raising=False)
@@ -403,7 +403,7 @@ def test_uninstall_ping_info_written_when_enabled_and_removed_when_not(
     analytics.set_opted_in(True)
     assert info.exists()
     payload = json.loads(info.read_text(encoding="utf-8"))
-    assert payload["site"] == "oxxxnwyfwhx4"
+    assert payload["site"] == "fixture2026"
     assert payload["host"] == "https://app.supermetry.com"
     assert payload["profile_id"] == analytics.profile_id()
     assert payload["app_version"] == analytics._app_version()
@@ -412,12 +412,11 @@ def test_uninstall_ping_info_written_when_enabled_and_removed_when_not(
     assert not info.exists()
 
 
-def test_uninstall_ping_info_written_for_a_source_build_with_the_shared_site(
+def test_uninstall_ping_info_written_for_a_source_build_with_a_configured_site(
     sent, monkeypatch, tmp_path
 ):
-    """A consented source build has a destination (the shared config), so the
-    uninstall ping must work there too."""
-    analytics.set_opted_in(True)  # no override → shared config
+    """A consented source build can publish metadata for its configured site."""
+    analytics.set_opted_in(True)
     info = tmp_path / analytics.UNINSTALL_PING_INFO_BASENAME
     assert info.exists()
     payload = json.loads(info.read_text(encoding="utf-8"))

@@ -539,11 +539,14 @@ jobs:
         run: |
           echo "Installer: $INSTALLER, Python: $PYTHON, platform smokes: $PLATFORM_SMOKES"
           echo "Electron: $ELECTRON, renderer smokes: $SMOKES, crawler: $CRAWLER, native package: $NATIVE_PACKAGE, desktop UI: $DESKTOP_UI, release smoke: $RELEASE_SMOKE (needed: $ELECTRON_NEEDED)"
-          runtime_jobs=("$PYTHON" "$PLATFORM_SMOKES")
-          electron_jobs=("$ELECTRON" "$SMOKES" "$CRAWLER")
-          if [ "$PACKAGING_EXPECTED" = true ]; then
-            runtime_jobs+=("$INSTALLER")
-            electron_jobs+=("$NATIVE_PACKAGE" "$DESKTOP_UI" "$RELEASE_SMOKE")
+          runtime_jobs=("$INSTALLER" "$PYTHON" "$PLATFORM_SMOKES")
+          electron_jobs=("$ELECTRON" "$SMOKES" "$CRAWLER" "$NATIVE_PACKAGE" "$DESKTOP_UI" "$RELEASE_SMOKE")
+          if [ "${PACKAGING_EXPECTED:-true}" = false ]; then
+            for result in "$INSTALLER" "$NATIVE_PACKAGE" "$DESKTOP_UI" "$RELEASE_SMOKE"; do
+              [ "$result" = skipped ] || exit 1
+            done
+            runtime_jobs=("$PYTHON" "$PLATFORM_SMOKES")
+            electron_jobs=("$ELECTRON" "$SMOKES" "$CRAWLER")
           fi
           if [ "$RUNTIME_NEEDED" = false ] && [ "$CHANGES_RESULT" = success ]; then
             for result in "${runtime_jobs[@]}" "${electron_jobs[@]}"; do
