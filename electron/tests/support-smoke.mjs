@@ -1,3 +1,4 @@
+import { PRODUCT_NAME, RELEASE_REPOSITORY } from '../../config/app-config.mjs';
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge', headless: true });
@@ -5,7 +6,7 @@ const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
 try {
   await page.goto((process.env.VOICESTUDIO_UI_URL || 'http://localhost:3912') + '/#/settings/appearance');
   await page.getByRole('link', { name: 'Support', exact: true }).click();
-  await page.getByRole('heading', { name: 'Donate to VoiceStudio Project', exact: true }).waitFor();
+  await page.getByRole('heading', { name: `Donate to ${PRODUCT_NAME} Project`, exact: true }).waitFor();
   assert.equal(await page.getByRole('progressbar').count(), 0);
   for (const width of [1240, 700]) {
     await page.setViewportSize({ width, height: 800 });
@@ -48,7 +49,7 @@ try {
   await page.getByRole('button', { name: 'Custom', exact: true }).click();
   assert.equal(
     await page.getByRole('link', { name: 'Report privately', exact: true }).getAttribute('href'),
-    'https://github.com/VoiceStudio-Labs/VoiceStudio/security/advisories/new',
+    `https://github.com/${RELEASE_REPOSITORY}/security/advisories/new`,
   );
   console.log(
     'Support navigation, amount selection and private security destination passed; no external page opened.',
