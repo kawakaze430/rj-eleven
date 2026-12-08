@@ -123,11 +123,13 @@ def test_docker_install_and_runtime_use_the_guarded_python():
 
 
 def test_docker_docs_do_not_assume_the_run_name_for_compose():
+    yaml = pytest.importorskip("yaml")
+    compose = yaml.safe_load((_ROOT / "deploy" / "docker-compose.yml").read_text(encoding="utf-8"))
     docs = (_ROOT / "docs" / "install" / "docker.md").read_text(encoding="utf-8")
     assert "docker exec <container> python3" in docs
     assert "torch.cuda.get_device_name(0) if ok else 'unavailable'" in docs
-    for compose_name in ("omnivoice-studio", "omnivoice-studio-gpu", "omnivoice-studio-rocm"):
-        assert compose_name in docs
+    for service in compose["services"].values():
+        assert f"`{service['container_name']}`" in docs
 
 
 def test_the_dockerfile_copies_the_constraints_file():

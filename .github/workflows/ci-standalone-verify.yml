@@ -47,6 +47,7 @@ jobs:
           uv run --no-sync python -c 'import kittentts, en_core_web_sm, torch; assert torch.version.cuda is None; en_core_web_sm.load()'
           uv run --no-sync ruff check scripts/verify_standalone.py backend/api/routers/community.py
           uv run --no-sync pytest -q tests/smoke tests/test_vendored_wheels.py tests/test_lock_wheel_only.py backend/tests/test_community.py
+          uv run --no-sync pytest -q tests/test_published_image_path_is_pinned.py tests/test_torch_constraints_are_applied.py
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
