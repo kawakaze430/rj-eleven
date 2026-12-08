@@ -14,6 +14,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 WHEELS = Path("vendor/wheels")
 POINTER = b"version https://git-lfs.github.com/spec/v1"
+LOCAL_BUILD_DIRS = {".venv", "node_modules", "dist", "out", ".vite", "__pycache__"}
 
 
 def verify_checkout() -> set[Path]:
@@ -26,7 +27,7 @@ def verify_checkout() -> set[Path]:
         path = Path(os.fsdecode(filename))
         assert not metadata.startswith(b"160000 "), f"Git submodule: {path}"
         assert path.name not in {".gitmodules", ".git"}, f"Nested Git metadata: {path}"
-        assert not {".venv", "node_modules", "dist", "out", ".vite", "__pycache__"} & set(path.parts), path
+        assert LOCAL_BUILD_DIRS.isdisjoint(path.parts), path
         tracked.add(path)
 
     for directory, names, files in os.walk(ROOT):
@@ -34,6 +35,8 @@ def verify_checkout() -> set[Path]:
             names.remove(".git")
         assert ".git" not in names and ".git" not in files, f"Nested Git checkout: {directory}"
         assert ".gitmodules" not in files, f"Submodule configuration: {directory}"
+        # The index check above rejects tracked paths under these directories.
+        names[:] = [name for name in names if name not in LOCAL_BUILD_DIRS]
 
     for path in sorted(tracked):
         file = ROOT / path

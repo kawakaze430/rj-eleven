@@ -162,7 +162,11 @@ jobs:
         shell: bash
         run: |
           OWNER="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | LC_ALL=C tr 'A-Z' 'a-z')"
-          echo "IMAGE_NAME=${OWNER}/voicestudio" >> "$GITHUB_ENV"
+          IMAGE_BASENAME=voicestudio
+          if [ "$OWNER" = kawakaze430 ]; then
+            IMAGE_BASENAME=rj-eleven
+          fi
+          echo "IMAGE_NAME=${OWNER}/${IMAGE_BASENAME}" >> "$GITHUB_ENV"
           echo "LEGACY_IMAGE_NAME=${OWNER}/omnivoice-studio" >> "$GITHUB_ENV"
           echo "BUILDCACHE_IMAGE=ghcr.io/${OWNER}/voicestudio-buildcache" >> "$GITHUB_ENV"
           echo "short_sha=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"

@@ -100,7 +100,7 @@ at `<backend>/elevenlabs` instead.
 
 The **Docker** and **GitHub Container Registry** pages give a `docker run` (POSIX shell and Windows PowerShell) and a
 Compose snippet for `palashdeb/omnivoice-studio:stable` and
-`ghcr.io/voicestudio-labs/voicestudio:stable`. `:stable` is the latest tagged
+`ghcr.io/kawakaze430/rj-eleven:stable`. `:stable` is the latest tagged
 release; `:latest` is the rolling preview built from `main`. See the
 [Docker install guide](install/docker.md) for GPU flags and the ROCm tags.
 

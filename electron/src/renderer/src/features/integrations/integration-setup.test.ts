@@ -195,7 +195,7 @@ it('gives the API and container cards runnable snippets for the right endpoints 
   expect(docker).toContain('palashdeb/omnivoice-studio:stable');
   const ghcr = INTEGRATION_SETUPS['github-container-registry'].blocks('')!;
   expect(ghcr.map((block) => block.text).join('\n')).toContain(
-    'ghcr.io/voicestudio-labs/voicestudio:stable',
+    'ghcr.io/kawakaze430/rj-eleven:stable',
   );
   const mcp = INTEGRATION_SETUPS['model-context-protocol'].blocks('http://127.0.0.1:3912')!;
   expect(mcp[0].text).toContain('URL: http://127.0.0.1:3912/mcp/\n');
@@ -302,14 +302,17 @@ it('points the OpenAI Agents voice pipeline at the current backend without a sto
 });
 
 it('gives Windows a PowerShell docker run with a CSPRNG key and backtick continuations', () => {
-  for (const slug of ['docker', 'github-container-registry']) {
+  for (const [slug, image] of [
+    ['docker', 'palashdeb/omnivoice-studio:stable'],
+    ['github-container-registry', 'ghcr.io/kawakaze430/rj-eleven:stable'],
+  ]) {
     const blocks = INTEGRATION_SETUPS[slug].blocks('')!;
     const ps = blocks.find((block) => block.id === 'run-powershell')!;
     expect(ps.language).toBe('powershell');
     expect(ps.text).not.toMatch(/^export |\\$/m);
     expect(ps.text).toContain('RandomNumberGenerator');
     expect(ps.text).toContain('-e OMNIVOICE_API_KEY="$env:OMNIVOICE_API_KEY" `');
-    expect(ps.text.trimEnd()).toMatch(/(?:voicestudio|omnivoice-studio):stable$/);
+    expect(ps.text.trimEnd().split('\n').at(-1)?.trim()).toBe(image);
   }
 });
 it('mounts the host model cache at the image HF_HOME and adds no dead bind knob', () => {

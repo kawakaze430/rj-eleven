@@ -71,7 +71,7 @@ export interface IntegrationSetup {
 
 const REPO_DOCS = 'https://github.com/kawakaze430/rj-eleven/blob/main/docs';
 const DOCKER_HUB_IMAGE = 'palashdeb/omnivoice-studio';
-const GHCR_IMAGE = 'ghcr.io/voicestudio-labs/voicestudio';
+const GHCR_IMAGE = 'ghcr.io/kawakaze430/rj-eleven';
 // Published images keep this stable even when a desktop build chooses another local default.
 const PUBLISHED_CONTAINER_PORT = 3900;
 

@@ -574,11 +574,11 @@ Workflows on both platforms. These are native screens; no embedded desktop UI.
   gain, actual peak normalization with a −50 dBFS silence guard, and a noise gate.
   It preserves source media and synthetic provenance, supports WAV/M4A/MP3,
   and never loads a model or marks natural-only DSP as synthetic.
-- **Gallery** opens the public `VoiceStudio-Labs/voicestudio-gallery` community catalogue
-  directly on either phone, without pairing or installed models. Both builds bundle
-  the same `community-gallery.json` snapshot (upstream manifest, 2026-10-26, retaining
-  per-item author/licence); refresh it from the repository when updating the seed.
-  Opening Gallery may refresh the jsDelivr manifest, never app startup. A validated
+- **Gallery** opens the bundled RJ Eleven community catalogue directly on either
+  phone, without pairing or installed models. Both builds bundle the same
+  `community-gallery.json` seed, derived from the upstream catalogue and retaining
+  per-item author and licence. Opening Gallery may refresh the manifest served
+  from the RJ Eleven repository, never app startup. A validated
   disk cache or bundled seed stays available offline. Search, pack and language
   filters show named designed recipes and recorded voices with attribution.
   Use voice opens a recipe in native Voice Design with its actual instruction,

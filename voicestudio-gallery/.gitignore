@@ -2,3 +2,7 @@ build/
 __pycache__/
 .pytest_cache/
 _site/
+
+# Include the gallery recordings with pinned manifest checksums.
+!audio/community_pt_br_thalia.wav
+!audio/community_pt_br_lucas.wav

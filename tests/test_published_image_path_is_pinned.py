@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from test_docker_registry_owner import resolved_env
+from test_docker_registry_owner import JOBS, resolved_env
 
 yaml = pytest.importorskip("yaml")
 
@@ -87,15 +87,21 @@ def test_standalone_compose_builds_each_profile_from_the_checkout():
         assert service["build"]["dockerfile"] == "deploy/Dockerfile"
 
 
-def test_published_image_examples_use_the_canonical_public_path():
-    canonical = "ghcr.io/voicestudio-labs/voicestudio"
+def test_integration_examples_use_the_fork_public_path(tmp_path):
+    for job in JOBS:
+        assert resolved_env(tmp_path, "kawakaze430", job)["IMAGE_NAME"] == "kawakaze430/rj-eleven"
+    canonical = "ghcr.io/kawakaze430/rj-eleven"
     for rel in (
         "docs/integration-directory.md",
-        "docs/install/linux.md",
         "electron/src/renderer/src/features/integrations/setup-registry.ts",
     ):
         text = open(os.path.join(ROOT, rel), encoding="utf-8").read()
         assert canonical in text, f"{rel} does not use the canonical GHCR path"
+
+
+def test_linux_guide_keeps_the_upstream_prebuilt_rocm_image():
+    with open(os.path.join(ROOT, "docs/install/linux.md"), encoding="utf-8") as fh:
+        assert "ghcr.io/voicestudio-labs/voicestudio:stable-rocm" in fh.read()
 
 
 def test_the_docs_name_the_path_that_is_actually_published(tmp_path):

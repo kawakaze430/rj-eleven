@@ -5,10 +5,12 @@ The upstream legal notices remain in place. This snapshot uses the following com
 | Component | Upstream revision | License |
 | --- | --- | --- |
 | VoiceStudio | [aee7183fbbaa0ca3c62d18297a348db42bc2449b](https://github.com/VoiceStudio-Labs/VoiceStudio/tree/aee7183fbbaa0ca3c62d18297a348db42bc2449b) | AGPL-3.0-only |
-| `voicestudio-gallery/` (30 tracked files) | [b20ac8dd76eab1c3a5310cdd53179419d206ead2](https://github.com/VoiceStudio-Labs/voicestudio-gallery/tree/b20ac8dd76eab1c3a5310cdd53179419d206ead2) | MIT for repository tooling and docs. See the manifest for individual content licenses. |
+| `voicestudio-gallery/` (32 tracked files) | [b20ac8dd76eab1c3a5310cdd53179419d206ead2](https://github.com/VoiceStudio-Labs/voicestudio-gallery/tree/b20ac8dd76eab1c3a5310cdd53179419d206ead2) | MIT for repository tooling and docs. See the manifest for individual content licenses. |
 | `omnivoice/` (50 tracked files) | [Bundled VoiceStudio tree](https://github.com/VoiceStudio-Labs/VoiceStudio/tree/aee7183fbbaa0ca3c62d18297a348db42bc2449b/omnivoice), derived from [k2-fsa/OmniVoice](https://github.com/k2-fsa/OmniVoice) | Apache-2.0 upstream |
 
-Gallery manifest SHA-256: `c39e4c0659177e1601bdc358ec3e84aa70aea02cde4556c735245bbc9c4dec20`.
+Gallery manifest SHA-256: `05ad3db5cd25d722e1add225b2995c930ec43bf70c123f7b026f851a445fb71b`.
+
+The bundled Thalia and Lucas recordings came from the [original voices-v1 release](https://github.com/debpalash/omnivoice-gallery/releases/tag/voices-v1). Their original checksums and CC-BY-4.0 attribution are recorded in the gallery manifest.
 
 The SHA-256 of each source tree hashes its Git-tracked paths in byte order.
 For each path, the input is the path, a NUL byte, and the binary SHA-256 of the
@@ -16,7 +18,7 @@ file. Gallery paths are relative to the gallery checkout.
 
 | Source tree | SHA-256 |
 | --- | --- |
-| `voicestudio-gallery/` | `06829056596ed7bd30b63432dad7498de0c57cd132ea410f4e2f73ae54c5b435` |
+| `voicestudio-gallery/` | `9e195d4626d63f4b704bee0c122aa9a4ce537d45c5ec8daf4f400484da3d98c0` |
 | `omnivoice/` | `6eaf4e2dc4110252d10c145e37f26caa7039b89afbcfaee94690e857e08dd1d2` |
 
 ## Wheels
