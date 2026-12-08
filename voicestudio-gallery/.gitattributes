@@ -1,0 +1,9 @@
+# Keep LF in the repo and in every checkout, so Windows and Linux/CI agree
+# and git stops warning about CRLF conversion.
+* text=auto eol=lf
+
+# Binary assets: never touch line endings or try to diff them.
+*.wav binary
+*.mp3 binary
+*.png binary
+*.jpg binary

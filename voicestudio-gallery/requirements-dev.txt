@@ -1,0 +1,7 @@
+# Everything needed to run the full local checks:
+#   python -m pip install -r requirements-dev.txt
+#   python scripts/validate_manifest.py
+#   python -m pytest
+jsonschema
+pytest
+pyyaml
