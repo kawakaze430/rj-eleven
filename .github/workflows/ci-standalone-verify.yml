@@ -29,6 +29,10 @@ jobs:
         run: |
           git lfs fsck
           python scripts/verify_standalone.py
+      - name: Validate local Docker Compose profiles
+        env:
+          OMNIVOICE_API_KEY: ci-compose-placeholder
+        run: docker compose -f deploy/docker-compose.yml --profile '*' config --quiet
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.12.13'

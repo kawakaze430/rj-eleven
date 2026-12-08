@@ -300,8 +300,8 @@ docker exec <container> python3 -c \
 ```
 
 Use `omnivoice` for the `docker run` examples above. Docker Compose names the
-ROCm container `omnivoice-studio-rocm` (CPU: `omnivoice-studio`, NVIDIA:
-`omnivoice-studio-gpu`); `docker compose ps` shows the exact active name.
+ROCm container `rj-eleven-rocm`, the CPU container `rj-eleven`, and the NVIDIA
+container `rj-eleven-gpu`. Run `docker compose ps` to see the active name.
 
 (ROCm-built PyTorch reports through `torch.cuda.*` — `True` plus your card's
 name means torch can see the GPU.) That check alone isn't proof the app is
@@ -334,18 +334,21 @@ mounts.
 
 ## Docker Compose (recommended)
 
+Run these commands from the RJ Eleven checkout. Each profile builds its image
+from the local source. Use `--build` after updating the checkout to rebuild it.
+
 ```bash
 # Generate this once in the shell that runs Compose.
 export OMNIVOICE_API_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 
 # CPU
-docker compose -f deploy/docker-compose.yml --profile cpu up -d
+docker compose -f deploy/docker-compose.yml --profile cpu up --build -d
 
 # NVIDIA GPU
-docker compose -f deploy/docker-compose.yml --profile gpu up -d
+docker compose -f deploy/docker-compose.yml --profile gpu up --build -d
 
 # AMD GPU (ROCm)
-docker compose -f deploy/docker-compose.yml --profile rocm up -d
+docker compose -f deploy/docker-compose.yml --profile rocm up --build -d
 ```
 
 > **ARM64 hosts:** Compose has no per-command `--platform` flag, so the
@@ -357,8 +360,7 @@ docker compose -f deploy/docker-compose.yml --profile rocm up -d
 >
 > ```bash
 > export DOCKER_DEFAULT_PLATFORM=linux/amd64
-> docker compose -f deploy/docker-compose.yml --profile cpu pull
-> docker compose -f deploy/docker-compose.yml --profile cpu up -d
+> docker compose -f deploy/docker-compose.yml --profile cpu up --build -d
 > ```
 >
 > In PowerShell, set both the administrator key and target platform for the
@@ -377,8 +379,7 @@ docker compose -f deploy/docker-compose.yml --profile rocm up -d
 > # where an unescaped plus sign would otherwise decode as a space.
 > $env:OMNIVOICE_API_KEY = [Convert]::ToBase64String($randomBytes).Replace('+', '-').Replace('/', '_').TrimEnd('=')
 > $env:DOCKER_DEFAULT_PLATFORM = 'linux/amd64'
-> docker compose -f deploy/docker-compose.yml --profile cpu pull
-> docker compose -f deploy/docker-compose.yml --profile cpu up -d
+> docker compose -f deploy/docker-compose.yml --profile cpu up --build -d
 > ```
 >
 > Either way the setting lives only in that shell and the processes it starts.

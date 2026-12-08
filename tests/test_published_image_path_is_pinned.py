@@ -74,10 +74,22 @@ def test_docker_hub_keeps_its_existing_coordinate():
     assert _env()["DOCKERHUB_IMAGE"] == "palashdeb/omnivoice-studio"
 
 
-def test_active_templates_use_the_canonical_public_path():
+def test_standalone_compose_builds_each_profile_from_the_checkout():
+    path = os.path.join(ROOT, "deploy", "docker-compose.yml")
+    with open(path, encoding="utf-8") as fh:
+        services = yaml.safe_load(fh)["services"]
+    assert {profile for service in services.values() for profile in service["profiles"]} == {
+        "cpu", "gpu", "rocm",
+    }
+    for service in services.values():
+        assert "image" not in service
+        assert service["build"]["context"] == ".."
+        assert service["build"]["dockerfile"] == "deploy/Dockerfile"
+
+
+def test_published_image_examples_use_the_canonical_public_path():
     canonical = "ghcr.io/voicestudio-labs/voicestudio"
     for rel in (
-        "deploy/docker-compose.yml",
         "docs/integration-directory.md",
         "docs/install/linux.md",
         "electron/src/renderer/src/features/integrations/setup-registry.ts",

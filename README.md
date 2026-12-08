@@ -364,11 +364,12 @@ bun run dev
 
 <blockquote>
 
-Stable images · CPU · NVIDIA CUDA · AMD ROCm.
+Build RJ Eleven from this checkout with Docker Compose for CPU, NVIDIA CUDA,
+or AMD ROCm.
 
 <a href="https://github.com/VoiceStudio-Labs/VoiceStudio/pkgs/container/voicestudio"><img src="https://img.shields.io/badge/GHCR-27272a?style=flat-square&amp;logo=github&amp;logoColor=ffffff" alt="GHCR" height="20" /></a>
 
-**Run locally on the CPU (Bash)**
+**Run the upstream CPU image (Bash)**
 
 ```sh
 export OMNIVOICE_API_KEY="$(openssl rand -hex 32)"
@@ -381,7 +382,7 @@ docker run -d --name omnivoice \
 printf 'API key: %s\n' "$OMNIVOICE_API_KEY"
 ```
 
-Open http://localhost:3900 and use the API key printed below.
+Open http://localhost:3900 and use the API key printed by the command.
 
 [NVIDIA, AMD ROCm and Compose instructions](docs/install/docker.md)
 
