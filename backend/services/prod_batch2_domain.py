@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
 import hmac
 import json
 import re
+import unicodedata
+from dataclasses import dataclass
 from typing import Any
-from defusedxml import ElementTree as ET
+from xml.etree import ElementTree as XML
 
 from core.prod_auth_guard import get_validated_signing_secret
+from defusedxml import ElementTree as ET
 
 # Re-export shared Batch 1 resilience/crypto primitives so Batch 2 shares per-tenant isolation
 from services.prod_batch1_domain import (
@@ -36,6 +38,7 @@ __all__ = [
     "evaluate_rebac_decision",
     "is_tenant_degraded",
     "rank_lexicon_rrf",
+    "compile_lexicon",
     "record_tenant_pool_failure",
     "reset_resilience_state",
     "scan_and_redact_dlp",
@@ -65,26 +68,143 @@ def validate_ssml_markup(ssml: str) -> list[str]:
     for elem in root.iter():
         if elem.tag not in _ALLOWED_SSML_TAGS:
             raise ValueError(f"Unsupported SSML tag: <{elem.tag}>")
+        if elem is not root and elem.tag == "speak":
+            raise ValueError("Nested speak element")
+        allowed = {
+            "speak": {"version", "{http://www.w3.org/XML/1998/namespace}lang"},
+            "break": {"time", "strength"},
+            "emphasis": {"level"},
+            "prosody": {"rate", "pitch", "volume", "duration", "range"},
+            "phoneme": {"alphabet", "ph"},
+            "say-as": {"interpret-as", "format", "detail"},
+            "sub": {"alias"},
+        }
+        if set(elem.attrib) - allowed.get(elem.tag, set()):
+            raise ValueError("Unsupported SSML attribute")
+        if elem.tag == "phoneme" and (
+            not elem.get("ph") or elem.get("alphabet", "ipa") != "ipa"
+        ):
+            raise ValueError("Invalid IPA override")
         tags.append(elem.tag)
     return tags
 
 
+def _words(text: str) -> list[str]:
+    return re.findall(r"\w+|[^\w\s]", unicodedata.normalize("NFC", text).casefold())
+
+
 def rank_lexicon_rrf(
-    entries: list[dict[str, str]], *, k: int = 60
+    entries: list[dict[str, str]], *, text: str = "", k: int = 60
 ) -> list[dict[str, Any]]:
-    """Compute Reciprocal Rank Fusion scores for pronunciation lexicon entries."""
-    ranked: list[dict[str, Any]] = []
-    for idx, item in enumerate(entries, start=1):
-        score = round(1.0 / (k + idx), 6)
-        ranked.append(
-            {
-                "grapheme": item["grapheme"],
-                "ipa_phoneme": item["ipa_phoneme"],
-                "rrf_rank": idx,
-                "rrf_score": score,
-            }
-        )
-    return ranked
+    """Fuse frequency, first occurrence and matched phrase specificity."""
+    if not 1 <= len(entries) <= 100 or k < 1:
+        raise ValueError("Invalid lexicon size or fusion constant")
+    tokens = _words(text)
+    index: dict[str, list[int]] = {}
+    for pos, word in enumerate(tokens):
+        index.setdefault(word, []).append(pos)
+    by_phrase: dict[tuple[str, ...], dict[str, str]] = {}
+    matches: dict[tuple[str, ...], list[int]] = {}
+    for entry in entries:
+        phrase = tuple(_words(entry["grapheme"]))
+        if (
+            not phrase
+            or phrase in by_phrase
+            or not entry["ipa_phoneme"].strip()
+            or not entry["ipa_phoneme"].isprintable()
+        ):
+            raise ValueError("Expected unique graphemes and printable IPA")
+        by_phrase[phrase] = entry
+        matches[phrase] = [
+            i
+            for i in index.get(phrase[0], [])
+            if tuple(tokens[i : i + len(phrase)]) == phrase
+        ]
+    scores = {p: 0.0 for p in matches}
+    active = [p for p in matches if matches[p]]
+    for order in (
+        sorted(active, key=lambda p: (-len(matches[p]), p)),
+        sorted(active, key=lambda p: (matches[p][0], p)),
+        sorted(active, key=lambda p: (-len(p), p)),
+    ):
+        for rank, phrase in enumerate(order, 1):
+            scores[phrase] += 1 / (k + rank)
+    return [
+        {**by_phrase[p], "rrf_score": round(scores[p], 8), "rrf_rank": i}
+        for i, p in enumerate(sorted(by_phrase, key=lambda p: (-scores[p], p)), 1)
+    ]
+
+
+def compile_lexicon(
+    ssml: str, entries: list[dict[str, str]]
+) -> tuple[str, list[dict[str, Any]]]:
+    """Compile phrase transitions and emit the longest complete IPA match per text node."""
+    validate_ssml_markup(ssml)
+    root = ET.fromstring(ssml)
+    transitions: list[dict[str, int]] = [{}]
+    outputs: dict[int, str] = {}
+    ranked = rank_lexicon_rrf(entries, text=" ".join(root.itertext()))
+    for entry in ranked:
+        state = 0
+        for token in _words(entry["grapheme"]):
+            if token not in transitions[state]:
+                transitions[state][token] = len(transitions)
+                transitions.append({})
+            state = transitions[state][token]
+        outputs[state] = entry["ipa_phoneme"]
+
+    def replace(parent: XML.Element, prev: XML.Element | None, text: str):
+        text = unicodedata.normalize("NFC", text)
+        parts = list(re.finditer(r"\w+|[^\w\s]", text))
+        pos = cursor = 0
+
+        def append(value: str):
+            if prev is None:
+                parent.text = value
+            else:
+                prev.tail = value
+
+        while pos < len(parts):
+            state = 0
+            matched = None
+            for j in range(pos, len(parts)):
+                nxt = transitions[state].get(parts[j].group().casefold())
+                if nxt is None:
+                    break
+                state = nxt
+                if state in outputs:
+                    matched = (j, outputs[state])
+            if matched is None:
+                pos += 1
+                continue
+            end, ph = matched
+            append(text[cursor : parts[pos].start()])
+            cursor = parts[end].end()
+            prev = XML.SubElement(parent, "phoneme", {"alphabet": "ipa", "ph": ph})
+            prev.text = text[parts[pos].start() : cursor]
+            pos = end + 1
+        append(text[cursor:])
+
+    def visit(node: XML.Element, depth: int):
+        if depth > 32:
+            raise ValueError("SSML nesting exceeds 32 levels")
+        if node.tag in {"phoneme", "sub", "say-as", "break"}:
+            if len(node):
+                raise ValueError("Nested pronunciation override")
+            return
+        children = list(node)
+        del node[:]
+        replace(node, None, node.text or "")
+        for child in children:
+            visit(child, depth + 1)
+            node.append(child)
+            replace(node, child, child.tail or "")
+
+    visit(root, 1)
+    compiled = XML.tostring(root, encoding="unicode")
+    if len(compiled) > 100000 or not "".join(root.itertext()).strip():
+        raise ValueError("Empty or oversized pronunciation output")
+    return compiled, ranked
 
 
 def sign_c2pa_manifest(manifest: dict[str, Any]) -> str:

@@ -3473,6 +3473,29 @@
     "title": "JobEventWatermark",
     "type": "object"
    },
+   "LexiconEntry": {
+    "additionalProperties": false,
+    "properties": {
+     "grapheme": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Grapheme",
+      "type": "string"
+     },
+     "ipa_phoneme": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Ipa Phoneme",
+      "type": "string"
+     }
+    },
+    "required": [
+     "grapheme",
+     "ipa_phoneme"
+    ],
+    "title": "LexiconEntry",
+    "type": "object"
+   },
    "LocalValue": {
     "properties": {
      "key": {
@@ -5287,6 +5310,79 @@
      "input"
     ],
     "title": "SpeechRequest",
+    "type": "object"
+   },
+   "SsmlCreateRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "entries": {
+      "items": {
+       "$ref": "#/components/schemas/LexiconEntry"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "title": "Entries",
+      "type": "array"
+     },
+     "lexicon_name": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Lexicon Name",
+      "type": "string"
+     },
+     "locale": {
+      "default": "en-US",
+      "maxLength": 16,
+      "minLength": 2,
+      "title": "Locale",
+      "type": "string"
+     },
+     "ssml_markup": {
+      "maxLength": 20000,
+      "minLength": 10,
+      "title": "Ssml Markup",
+      "type": "string"
+     },
+     "synthesize": {
+      "default": false,
+      "title": "Synthesize",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "lexicon_name",
+     "ssml_markup",
+     "entries"
+    ],
+    "title": "SsmlCreateRequest",
+    "type": "object"
+   },
+   "SsmlUpdateRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "expected_version": {
+      "minimum": 1.0,
+      "title": "Expected Version",
+      "type": "integer"
+     },
+     "ssml_markup": {
+      "maxLength": 20000,
+      "minLength": 10,
+      "title": "Ssml Markup",
+      "type": "string"
+     },
+     "status": {
+      "default": "indexed",
+      "pattern": "^(indexed|degraded_fallback|archived)$",
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "expected_version",
+     "ssml_markup"
+    ],
+    "title": "SsmlUpdateRequest",
     "type": "object"
    },
    "StreamInputCapability": {
@@ -10712,6 +10808,660 @@
      }
     },
     "summary": "Catalog"
+   }
+  },
+  "/api/v2/rj_eleven/ssml": {
+   "get": {
+    "operationId": "list_ssml_api_v2_rj_eleven_ssml_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Ssml",
+    "tags": [
+     "prod-r02-f06-ssml"
+    ]
+   },
+   "post": {
+    "operationId": "create_ssml_api_v2_rj_eleven_ssml_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SsmlCreateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Ssml",
+    "tags": [
+     "prod-r02-f06-ssml"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/ssml-pronunciation-lexicons": {
+   "get": {
+    "operationId": "list_ssml_api_v2_rj_eleven_ssml_pronunciation_lexicons_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Ssml",
+    "tags": [
+     "prod-r02-f06-ssml-alias"
+    ]
+   },
+   "post": {
+    "operationId": "create_ssml_api_v2_rj_eleven_ssml_pronunciation_lexicons_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SsmlCreateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Ssml",
+    "tags": [
+     "prod-r02-f06-ssml-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/ssml-pronunciation-lexicons/{record_id}": {
+   "delete": {
+    "operationId": "delete_ssml_api_v2_rj_eleven_ssml_pronunciation_lexicons__record_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Ssml",
+    "tags": [
+     "prod-r02-f06-ssml-alias"
+    ]
+   },
+   "get": {
+    "operationId": "get_ssml_api_v2_rj_eleven_ssml_pronunciation_lexicons__record_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Ssml",
+    "tags": [
+     "prod-r02-f06-ssml-alias"
+    ]
+   },
+   "put": {
+    "operationId": "update_ssml_api_v2_rj_eleven_ssml_pronunciation_lexicons__record_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SsmlUpdateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Update Ssml",
+    "tags": [
+     "prod-r02-f06-ssml-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/ssml-pronunciation-lexicons/{record_id}/audio": {
+   "get": {
+    "operationId": "audio_api_v2_rj_eleven_ssml_pronunciation_lexicons__record_id__audio_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Audio",
+    "tags": [
+     "prod-r02-f06-ssml-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/ssml-pronunciation-lexicons/{record_id}/events": {
+   "get": {
+    "description": "Replay committed changes and optionally follow for up to 30 seconds.",
+    "operationId": "stream_ssml_events_api_v2_rj_eleven_ssml_pronunciation_lexicons__record_id__events_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "follow",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 30,
+       "minimum": 0,
+       "title": "Follow",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "last-event-id",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9223372036854775807,
+       "minimum": 0,
+       "title": "Last-Event-Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stream Ssml Events",
+    "tags": [
+     "prod-r02-f06-ssml-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/ssml/{record_id}": {
+   "delete": {
+    "operationId": "delete_ssml_api_v2_rj_eleven_ssml__record_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Ssml",
+    "tags": [
+     "prod-r02-f06-ssml"
+    ]
+   },
+   "get": {
+    "operationId": "get_ssml_api_v2_rj_eleven_ssml__record_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Ssml",
+    "tags": [
+     "prod-r02-f06-ssml"
+    ]
+   },
+   "put": {
+    "operationId": "update_ssml_api_v2_rj_eleven_ssml__record_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SsmlUpdateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Update Ssml",
+    "tags": [
+     "prod-r02-f06-ssml"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/ssml/{record_id}/audio": {
+   "get": {
+    "operationId": "audio_api_v2_rj_eleven_ssml__record_id__audio_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Audio",
+    "tags": [
+     "prod-r02-f06-ssml"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/ssml/{record_id}/events": {
+   "get": {
+    "description": "Replay committed changes and optionally follow for up to 30 seconds.",
+    "operationId": "stream_ssml_events_api_v2_rj_eleven_ssml__record_id__events_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "follow",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 30,
+       "minimum": 0,
+       "title": "Follow",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "last-event-id",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9223372036854775807,
+       "minimum": 0,
+       "title": "Last-Event-Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stream Ssml Events",
+    "tags": [
+     "prod-r02-f06-ssml"
+    ]
    }
   },
   "/api/v2/rj_eleven/tts": {
