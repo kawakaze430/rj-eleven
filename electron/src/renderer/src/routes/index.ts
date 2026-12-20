@@ -4,6 +4,10 @@ import { readLastSettingsRoute } from '@/lib/settings-route';
 import { NotFoundPage } from '@/components/not-found-page';
 
 const HomePage = lazyRouteComponent(() => import('@/features/home/home-page'), 'HomePage');
+const ProdStudioPage = lazyRouteComponent(
+  () => import('@/features/prod-studio/prod-studio-page'),
+  'ProdStudioPage',
+);
 
 const ClonePage = lazyRouteComponent(() => import('@/features/clone/clone-page'), 'ClonePage');
 const DesignPage = lazyRouteComponent(() => import('@/features/design/design-page'), 'DesignPage');
@@ -343,7 +347,13 @@ export const diagnosticsRoute = createRoute({
   path: '/settings/diagnostics',
   component: SettingsPage,
 });
+export const prodStudioRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/prod-studio',
+  component: ProdStudioPage,
+});
 export const routeTree = rootRoute.addChildren([
+  prodStudioRoute,
   aboutRoute,
   diagnosticsRoute,
   openApiRoute,

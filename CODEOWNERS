@@ -1,0 +1,9 @@
+# Protected engineering standards, CI gates, and fail-closed auth guard
+/.github/workflows/ @kawakaze430
+/scripts/ci/ @kawakaze430
+/ci/ @kawakaze430
+/docs/engineering/ @kawakaze430
+/backend/core/prod_auth_guard.py @kawakaze430
+/AGENTS.md @kawakaze430
+/CONTRIBUTING.md @kawakaze430
+/.github/pull_request_template.md @kawakaze430
