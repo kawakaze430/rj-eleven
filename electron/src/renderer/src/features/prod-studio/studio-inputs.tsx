@@ -3,6 +3,15 @@ import { useTranslation } from 'react-i18next';
 import { createObjectUrl, revokeObjectUrl } from '@/lib/audio/object-url';
 import { apiFetch } from '@/lib/api/client';
 
+export interface EditorProps {
+  values: Record<string, unknown>;
+  patch: (fields: Record<string, unknown>) => void;
+}
+const editors = import.meta.glob<import('react').ComponentType<EditorProps>>('./editor-*.tsx', {
+  eager: true,
+  import: 'default',
+});
+
 interface Control {
   name: string;
   label?: string;
@@ -42,6 +51,7 @@ export function StudioInputs({
   }, [draft]);
   useEffect(() => () => active.current?.abort(), []);
   const config = panel(feature);
+  const Extra = editors['./editor-' + feature + '.tsx'];
   if (!config) return null;
   let values: Record<string, unknown>;
   try {
@@ -58,6 +68,7 @@ export function StudioInputs({
       {feature === 'R02-F02' && (
         <code className="col-span-full break-all">Idempotency-Key · {operation}</code>
       )}
+      {Extra && <Extra values={values} patch={patch} />}
       {config.fields.map(({ name, label, kind, min, max, step, initial, choices }) => {
         const value = values[name] ?? initial ?? '';
         const caption = label ? t(label) : name;

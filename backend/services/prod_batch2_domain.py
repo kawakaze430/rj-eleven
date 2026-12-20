@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
 import hmac
 import json
 import re
+from dataclasses import dataclass
 from typing import Any
-from defusedxml import ElementTree as ET
 
 from core.prod_auth_guard import get_validated_signing_secret
+from defusedxml import ElementTree as ET
 
 # Re-export shared Batch 1 resilience/crypto primitives so Batch 2 shares per-tenant isolation
 from services.prod_batch1_domain import (
@@ -128,10 +128,18 @@ def evaluate_rebac_decision(
 
 
 _DLP_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("bearer", re.compile(r"(?i)\bbearer\s+[a-z0-9._~+/=-]{8,}")),
+    (
+        "secret",
+        re.compile(
+            r"(?i)\b(?:api[_-]?key|password|secret|access_token)\s*[:=]\s*[\x22']?[^\s,;\x22']+"
+        ),
+    ),
+    ("token", re.compile(r"\b(?:gh[pousr]_|github_pat_|sk-|hf_)[A-Za-z0-9_-]{10,}")),
     ("email", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
     ("ssn", re.compile(r"\b\d{3}-\d{2}-\d{4}\b")),
     ("api_key", re.compile(r"\b(?:sk|rje)_[A-Za-z0-9_-]{12,}\b")),
-    ("credit_card", re.compile(r"\b(?:\d[ -]*?){13,16}\b")),
+    ("credit_card", re.compile(r"(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)")),
 )
 
 
@@ -148,6 +156,14 @@ def scan_and_redact_dlp(text: str) -> DlpScanResult:
     for category, pattern in _DLP_PATTERNS:
 
         def _repl(match: re.Match[str], cat: str = category) -> str:
+            if cat == "credit_card":
+                digits = [int(d) for d in reversed(match.group(0)) if d.isdecimal()]
+                total = sum(
+                    v if i % 2 == 0 else (2 * v if v < 5 else 2 * v - 9)
+                    for i, v in enumerate(digits)
+                )
+                if total % 10:
+                    cat = "numeric_identifier"
             digest = hashlib.sha256(match.group(0).encode("utf-8")).hexdigest()
             findings.append(
                 {"category": cat, "redacted_sha256": digest, "action": "REDACTED"}
@@ -163,6 +179,7 @@ def select_pareto_model(
     *,
     max_cost_usd: float,
     max_latency_ms: float,
+    weights: tuple[float, float, float] = (0.6, 0.2, 0.2),
 ) -> dict[str, Any]:
     """Select the Pareto-optimal model within cost and latency ceilings; deterministic fallback if none qualify."""
     eligible = [
@@ -176,9 +193,9 @@ def select_pareto_model(
         pool,
         key=lambda c: (
             -(
-                float(c["quality_score"]) * 0.6
-                - (float(c["cost_usd"]) / max(max_cost_usd, 0.0001)) * 0.2
-                - (float(c["latency_ms"]) / max(max_latency_ms, 1.0)) * 0.2
+                float(c["quality_score"]) * weights[0]
+                - (float(c["cost_usd"]) / max(max_cost_usd, 0.0001)) * weights[1]
+                - (float(c["latency_ms"]) / max(max_latency_ms, 1.0)) * weights[2]
             ),
             str(c["model_id"]),
         ),
