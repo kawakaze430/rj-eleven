@@ -890,6 +890,19 @@ def _phase_a_finalize() -> None:
         return
     for _mod in _router_modules:
         app.include_router(_mod.router)
+    import importlib as _importlib
+    import pkgutil as _pkgutil
+    import api.routers as _prod_routers_pkg
+
+    for _mod_info in sorted(
+        _pkgutil.iter_modules(_prod_routers_pkg.__path__),
+        key=lambda m: m.name,
+    ):
+        if not _mod_info.name.startswith("prod_f"):
+            continue
+        _prod_mod = _importlib.import_module(f"api.routers.{_mod_info.name}")
+        app.include_router(_prod_mod.router)
+        app.include_router(_prod_mod.alias_router)
 
     # MCP server sub-mounted at /mcp; its session manager is stashed on
     # app.state for Phase B to run. Opt-out via OMNIVOICE_MCP_DISABLE=1;
