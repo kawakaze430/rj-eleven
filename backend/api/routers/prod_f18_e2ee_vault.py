@@ -1,0 +1,213 @@
+"""Dedicated FastAPI router for R02-F18: R08 Zero-Knowledge E2EE Sensitive Vault Mode."""
+
+from __future__ import annotations
+
+import json
+import secrets
+import time
+from typing import Any
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from core.prod_auth_guard import (
+    AuthenticatedPrincipal,
+    NO_STORE_HEADERS,
+    authenticate_request,
+    get_tenant_usage_total,
+    record_immutable_usage,
+    require_roles,
+)
+from services.prod_batch1_repo import (
+    CrossTenantAccessError,
+    FeatureRecord,
+    IdempotencyConflictError,
+    OptimisticLockError,
+    RecordNotFoundError,
+)
+from services.prod_batch4_domain import (
+    build_cloudevent,
+    build_ses2_fallback_envelope,
+    canonical_sha256,
+    compute_audit_checksum,
+    consume_rate_token,
+    encrypt_vault_aesgcm,
+    is_tenant_degraded,
+)
+from services.prod_batch4_repo import SqliteBatch4Repository
+
+FEATURE_ID = "R02-F18"
+EVENT_TYPE = "com.sonora.r02.r08_zero_knowledge_e2ee_sensitive_vault_mode.v1"
+EVENT_SOURCE = "/api/v2/rj_eleven/r08-zero-knowledge-e2ee-sensitive-vault-mode"
+_REPO = SqliteBatch4Repository(FEATURE_ID)
+
+
+class VaultCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(..., min_length=1, max_length=120)
+    secret_plaintext: str = Field(..., min_length=1, max_length=8192)
+
+
+class VaultUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(..., ge=1)
+    status: str = Field(default="sealed", pattern=r"^(sealed|rotated|degraded_fallback|archived)$")
+
+
+def _serialize(rec: FeatureRecord, *, event: dict[str, Any] | None = None) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "id": rec.id,
+        "feature_id": FEATURE_ID,
+        "tenant_id": rec.tenant_id,
+        "idempotency_key": rec.idempotency_key,
+        "status": rec.status,
+        "version": rec.version,
+        "aad_sha256": str(rec.extras["aad_sha256"]),
+        "payload": rec.payload,
+        "audit_checksum": rec.audit_checksum,
+        "degraded_fallback": rec.degraded_fallback,
+        "latency_ms": rec.latency_ms,
+        "created_at": rec.created_at,
+        "updated_at": rec.updated_at,
+        "usage_total": get_tenant_usage_total(rec.tenant_id, FEATURE_ID),
+    }
+    if event is not None:
+        out["cloudevent"] = event
+    if rec.degraded_fallback:
+        out["resilience"] = build_ses2_fallback_envelope(
+            "OWN19", rec.id, "External KMS degraded; local AES-256-GCM envelope sealing active"
+        )
+    return out
+
+
+def _register_routes(router: APIRouter) -> None:
+    @router.post("")
+    def create_vault_entry(
+        body: VaultCreateRequest,
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ):
+        require_roles(principal, {"member"})
+        allowed, retry_after = consume_rate_token(principal.tenant_id, FEATURE_ID)
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail={"code": "RATE_LIMIT_EXCEEDED", "retry_after_sec": retry_after},
+                headers={**NO_STORE_HEADERS, "Retry-After": str(int(retry_after) + 1)},
+            )
+        t0 = time.perf_counter()
+        record_id = f"f18_{secrets.token_hex(8)}"
+        enc = encrypt_vault_aesgcm(principal.tenant_id, record_id, body.secret_plaintext)
+        degraded = is_tenant_degraded(principal.tenant_id)
+        idem_key = (idempotency_key or f"auto_{secrets.token_hex(8)}").strip()
+        req_hash = canonical_sha256({"label": body.label, "secret_sha256": canonical_sha256({"s": body.secret_plaintext})})
+        # Never persist or return plaintext secrets
+        payload = {"label": body.label, "cipher": "AES-256-GCM", "ciphertext_sha256": enc["ciphertext_sha256"]}
+        checksum = compute_audit_checksum(principal.tenant_id, FEATURE_ID, record_id, 1, payload)
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+        try:
+            rec, replayed = _REPO.create(
+                record_id=record_id,
+                tenant_id=principal.tenant_id,
+                idempotency_key=idem_key,
+                request_hash=req_hash,
+                status="degraded_fallback" if degraded else "sealed",
+                payload=payload,
+                audit_checksum=checksum,
+                degraded_fallback=degraded,
+                latency_ms=latency_ms,
+                extras={
+                    "ciphertext_b64": enc["ciphertext_b64"],
+                    "nonce_b64": enc["nonce_b64"],
+                    "aad_sha256": enc["aad_sha256"],
+                },
+                child_rows=[{"label": body.label, "ciphertext_sha256": enc["ciphertext_sha256"]}],
+            )
+        except IdempotencyConflictError as exc:
+            raise HTTPException(status_code=409, detail={"code": "IDEMPOTENCY_CONFLICT", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+        if not replayed:
+            record_immutable_usage(principal.tenant_id, FEATURE_ID, principal.actor_id, "e2ee.vault.sealed", 1)
+        event = build_cloudevent(EVENT_TYPE, EVENT_SOURCE, principal.tenant_id, rec.id, {"cipher": "AES-256-GCM"})
+        return JSONResponse(status_code=200 if replayed else 201, content=_serialize(rec, event=event), headers=NO_STORE_HEADERS)
+
+    @router.get("")
+    def list_vault_entries(principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+        require_roles(principal, {"viewer"})
+        recs = _REPO.list_records(tenant_id=principal.tenant_id)
+        return JSONResponse(status_code=200, content={"items": [_serialize(r) for r in recs], "count": len(recs)}, headers=NO_STORE_HEADERS)
+
+    @router.get("/{record_id}")
+    def get_vault_entry(record_id: str, principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+        require_roles(principal, {"viewer"})
+        try:
+            rec = _REPO.get(record_id=record_id, tenant_id=principal.tenant_id)
+        except RecordNotFoundError as exc:
+            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+        except CrossTenantAccessError as exc:
+            raise HTTPException(status_code=403, detail={"code": "CROSS_TENANT_FORBIDDEN", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+        return JSONResponse(status_code=200, content=_serialize(rec), headers=NO_STORE_HEADERS)
+
+    @router.put("/{record_id}")
+    def update_vault_entry(record_id: str, body: VaultUpdateRequest, principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+        require_roles(principal, {"admin"})
+        t0 = time.perf_counter()
+        try:
+            cur = _REPO.get(record_id=record_id, tenant_id=principal.tenant_id)
+        except RecordNotFoundError as exc:
+            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+        except CrossTenantAccessError as exc:
+            raise HTTPException(status_code=403, detail={"code": "CROSS_TENANT_FORBIDDEN", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+        checksum = compute_audit_checksum(principal.tenant_id, FEATURE_ID, record_id, body.expected_version + 1, cur.payload)
+        try:
+            rec = _REPO.update(
+                record_id=record_id,
+                tenant_id=principal.tenant_id,
+                expected_version=body.expected_version,
+                status=body.status,
+                payload=cur.payload,
+                audit_checksum=checksum,
+                latency_ms=round((time.perf_counter() - t0) * 1000.0, 3),
+            )
+        except OptimisticLockError as exc:
+            raise HTTPException(status_code=409, detail={"code": "VERSION_CONFLICT", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+        return JSONResponse(status_code=200, content=_serialize(rec), headers=NO_STORE_HEADERS)
+
+    @router.delete("/{record_id}")
+    def delete_vault_entry(record_id: str, principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+        require_roles(principal, {"admin"})
+        try:
+            _REPO.soft_delete_cascade(record_id=record_id, tenant_id=principal.tenant_id)
+        except RecordNotFoundError as exc:
+            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+        except CrossTenantAccessError as exc:
+            raise HTTPException(status_code=403, detail={"code": "CROSS_TENANT_FORBIDDEN", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+        return JSONResponse(
+            status_code=200,
+            content={"deleted": True, "id": record_id, "usage_total": get_tenant_usage_total(principal.tenant_id, FEATURE_ID)},
+            headers=NO_STORE_HEADERS,
+        )
+
+    @router.get("/{record_id}/stream")
+    def stream_vault_entry(record_id: str, principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+        require_roles(principal, {"viewer"})
+        try:
+            rec = _REPO.get(record_id=record_id, tenant_id=principal.tenant_id)
+        except RecordNotFoundError as exc:
+            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+        except CrossTenantAccessError as exc:
+            raise HTTPException(status_code=403, detail={"code": "CROSS_TENANT_FORBIDDEN", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+
+        def _gen():
+            yield f"event: sealed\ndata: {json.dumps({'record_id': rec.id, 'aad_sha256': str(rec.extras['aad_sha256'])})}\n\n"
+            yield f"event: completed\ndata: {json.dumps({'record_id': rec.id, 'status': rec.status})}\n\n"
+
+        return StreamingResponse(_gen(), media_type="text/event-stream", headers=NO_STORE_HEADERS)
+
+
+router = APIRouter(prefix="/api/v2/rj_eleven/e2ee-vault", tags=["prod-batch-4"])
+alias_router = APIRouter(prefix="/api/v2/rj_eleven/r08-zero-knowledge-e2ee-sensitive-vault-mode", tags=["prod-batch-4-alias"])
+_register_routes(router)
+_register_routes(alias_router)
