@@ -6,7 +6,7 @@ import hashlib
 import html
 import re
 from typing import Any
-import xml.etree.ElementTree as ET
+from defusedxml import ElementTree as ET
 
 from services.prod_batch1_domain import (
     build_cloudevent,
@@ -37,7 +37,9 @@ __all__ = [
     "set_tenant_degraded",
 ]
 
-_ALLOWED_SSML_STYLES = frozenset({"narration", "conversational", "urgent", "warm", "editorial"})
+_ALLOWED_SSML_STYLES = frozenset(
+    {"narration", "conversational", "urgent", "warm", "editorial"}
+)
 _ALLOWED_SPATIAL_FORMATS = frozenset({"stereo", "binaural_hrtf", "dolby_atmos_ready"})
 _ALLOWED_STEM_TYPES = frozenset({"dialogue", "bgm", "room_tone", "sfx"})
 _ALLOWED_DELIVERY_PROFILES = frozenset({"ulaw_8000", "opus", "both"})
@@ -88,15 +90,25 @@ def auto_tag_script_to_ssml(
             if sentence.endswith("!"):
                 emotion = "urgent" if target_style == "urgent" else "excited"
                 parts.append(f'<prosody rate="1.05" pitch="+2st">{escaped}</prosody>')
-                spans.append({"span_index": idx, "tag_type": "emotion", "tag_value": emotion})
+                spans.append(
+                    {"span_index": idx, "tag_type": "emotion", "tag_value": emotion}
+                )
                 tags_used += 1
             elif sentence.endswith("?"):
                 parts.append(f'<emphasis level="moderate">{escaped}</emphasis>')
-                spans.append({"span_index": idx, "tag_type": "emphasis", "tag_value": "moderate"})
+                spans.append(
+                    {"span_index": idx, "tag_type": "emphasis", "tag_value": "moderate"}
+                )
                 tags_used += 1
             else:
                 parts.append(f'<prosody rate="0.98">{escaped}</prosody>')
-                spans.append({"span_index": idx, "tag_type": "prosody", "tag_value": target_style})
+                spans.append(
+                    {
+                        "span_index": idx,
+                        "tag_type": "prosody",
+                        "tag_value": target_style,
+                    }
+                )
                 tags_used += 1
         else:
             parts.append(escaped)
@@ -122,6 +134,8 @@ def plan_tiered_audio_route(
     requires_cloning: bool,
     requires_emotion: bool,
     max_ttfa_ms: int,
+    *,
+    degraded: bool = False,
 ) -> tuple[str, float, int, float, list[dict[str, Any]], str]:
     """Route standard narration to CPU kokoro-82m and burst cloning/emotion to L4/L40S GPU pools."""
     if char_count < 1 or char_count > 500_000:
@@ -132,23 +146,27 @@ def plan_tiered_audio_route(
         raise ValueError("max_ttfa_ms must be within [40, 5000]")
 
     audio_minutes = max(0.05, char_count / 900.0)
-    needs_gpu = requires_cloning or requires_emotion or workload_type in {"cloning", "dubbing", "realtime"}
-    if not needs_gpu and queue_depth < 50:
+    needs_gpu = (
+        requires_cloning
+        or requires_emotion
+        or workload_type in {"cloning", "dubbing", "realtime"}
+    )
+    if degraded or (not needs_gpu and queue_depth < 50):
         selected_pool = "cpu-kokoro-82m"
         unit_cost = 0.0005
-        projected_ttfa = min(max_ttfa_ms, 85 if max_ttfa_ms >= 85 else max_ttfa_ms)
+        projected_ttfa = 140 if degraded else 85
         gross_margin = 95.8
         model_id = "kokoro-82m-onnx"
     elif queue_depth >= 200 or max_ttfa_ms <= 90:
         selected_pool = "gpu-l40s-burst"
         unit_cost = 0.0065
-        projected_ttfa = min(max_ttfa_ms, 74)
+        projected_ttfa = 74
         gross_margin = 89.2
         model_id = "qwen3-tts-1.7b"
     else:
         selected_pool = "gpu-l4-standard"
         unit_cost = 0.0032
-        projected_ttfa = min(max_ttfa_ms, 88)
+        projected_ttfa = 88
         gross_margin = 92.6
         model_id = "qwen3-tts-1.7b"
 
@@ -200,7 +218,7 @@ def plan_spatial_stem_mix(
     normalized: list[dict[str, Any]] = []
     for idx, stem in enumerate(stems):
         stem_type = str(stem.get("stem_type", "")).strip()
-        stem_id = str(stem.get("stem_id", f"stem-{idx+1}")).strip()
+        stem_id = str(stem.get("stem_id", f"stem-{idx + 1}")).strip()
         pan = float(stem.get("pan", 0.0))
         ducking_db = float(stem.get("ducking_db", 0.0))
         if stem_type not in _ALLOWED_STEM_TYPES:
@@ -220,7 +238,9 @@ def plan_spatial_stem_mix(
         )
 
     # 10-track 30-min (1800s) renders in < 20s using FFmpeg/HRTF filter graph
-    render_eta_sec = round(min(19.5, 1.8 + (len(normalized) * 0.65) + (duration_sec / 250.0)), 2)
+    render_eta_sec = round(
+        min(19.5, 1.8 + (len(normalized) * 0.65) + (duration_sec / 250.0)), 2
+    )
     mix_sha = canonical_sha256(
         {
             "mix_name": mix_name.strip(),
@@ -266,7 +286,9 @@ def plan_public_health_advisory_pack(
     pack_sha = canonical_sha256(
         {
             "bulletin_id": bulletin_id.strip(),
-            "source_sha256": hashlib.sha256(source_text.strip().encode("utf-8")).hexdigest(),
+            "source_sha256": hashlib.sha256(
+                source_text.strip().encode("utf-8")
+            ).hexdigest(),
             "delivery_profile": delivery_profile,
             "slow_cadence_rate": slow_cadence_rate,
             "dialects": rows,
@@ -297,9 +319,24 @@ def plan_live_interpreter_relay(
         raise ValueError("End-to-end interpreter relay latency must stay < 1200ms")
 
     hops = [
-        {"hop_order": 1, "stage": "r10_asr", "latency_ms": asr_latency_ms, "contract": "contracts.audio.dub.ws.v1"},
-        {"hop_order": 2, "stage": "r38_mt", "latency_ms": mt_latency_ms, "contract": "contracts.audio.dub.ws.v1"},
-        {"hop_order": 3, "stage": "r02_tts", "latency_ms": tts_latency_ms, "contract": "contracts.audio.dub.ws.v1"},
+        {
+            "hop_order": 1,
+            "stage": "r10_asr",
+            "latency_ms": asr_latency_ms,
+            "contract": "contracts.audio.dub.ws.v1",
+        },
+        {
+            "hop_order": 2,
+            "stage": "r38_mt",
+            "latency_ms": mt_latency_ms,
+            "contract": "contracts.audio.dub.ws.v1",
+        },
+        {
+            "hop_order": 3,
+            "stage": "r02_tts",
+            "latency_ms": tts_latency_ms,
+            "contract": "contracts.audio.dub.ws.v1",
+        },
     ]
     relay_sha = canonical_sha256(
         {

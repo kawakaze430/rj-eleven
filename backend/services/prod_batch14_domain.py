@@ -41,8 +41,12 @@ _APPROVED_APPLIANCE_LICENSES: dict[str, str] = {
     "mossformer2": "Apache-2.0",
     "ace-step-1.5": "MIT",
 }
-_BLOCKED_MODELS = frozenset({"xtts-v2", "f5-tts", "chattts", "fish-s2-pro", "tangoflux", "piper-gpl"})
-_ALLOWED_EDGE_REGIONS = frozenset({"us-east", "us-west", "eu-central", "ap-south", "ap-southeast"})
+_BLOCKED_MODELS = frozenset(
+    {"xtts-v2", "f5-tts", "chattts", "fish-s2-pro", "tangoflux", "piper-gpl"}
+)
+_ALLOWED_EDGE_REGIONS = frozenset(
+    {"us-east", "us-west", "eu-central", "ap-south", "ap-southeast"}
+)
 
 
 def evaluate_pronunciation_regression(
@@ -60,11 +64,25 @@ def evaluate_pronunciation_regression(
         raise ValueError("At least one glossary term is required")
     wer_delta = round(candidate_wer - baseline_wer, 4)
     mos_delta = round(candidate_mos - baseline_mos, 4)
-    promoted = (wer_delta <= 0.005) and (mos_delta >= -0.1) and (speaker_cosine_sim >= 0.85)
+    promoted = (
+        (wer_delta <= 0.005) and (mos_delta >= -0.1) and (speaker_cosine_sim >= 0.85)
+    )
     metrics = [
-        {"metric_name": "wer_delta", "metric_value": wer_delta, "passed": wer_delta <= 0.005},
-        {"metric_name": "mos_delta", "metric_value": mos_delta, "passed": mos_delta >= -0.1},
-        {"metric_name": "speaker_cosine_sim", "metric_value": round(speaker_cosine_sim, 4), "passed": speaker_cosine_sim >= 0.85},
+        {
+            "metric_name": "wer_delta",
+            "metric_value": wer_delta,
+            "passed": wer_delta <= 0.005,
+        },
+        {
+            "metric_name": "mos_delta",
+            "metric_value": mos_delta,
+            "passed": mos_delta >= -0.1,
+        },
+        {
+            "metric_name": "speaker_cosine_sim",
+            "metric_value": round(speaker_cosine_sim, 4),
+            "passed": speaker_cosine_sim >= 0.85,
+        },
     ]
     eval_sha = canonical_sha256(
         {
@@ -98,7 +116,9 @@ def build_embed_widget_config(
         if not word or offset_ms < 0:
             raise ValueError("Each cue requires non-empty word and offset_ms >= 0")
         if offset_ms < prev_ms:
-            raise ValueError("Transcript cue offsets must be monotonically non-decreasing")
+            raise ValueError(
+                "Transcript cue offsets must be monotonically non-decreasing"
+            )
         prev_ms = offset_ms
         cues.append({"cue_index": idx, "word": word, "offset_ms": offset_ms})
     beacon_attr = "true" if r07_beacon_enabled else "false"
@@ -124,20 +144,30 @@ def build_airgapped_appliance_bundle(
 ) -> tuple[str, list[dict[str, Any]], str]:
     """Enforce zero outbound phone-home and Apache-2.0/MIT license firewall for air-gapped bundles."""
     if outbound_network_enabled:
-        raise ValueError("Air-gapped appliance forbids outbound_network_enabled=True (0 phone-home invariant)")
+        raise ValueError(
+            "Air-gapped appliance forbids outbound_network_enabled=True (0 phone-home invariant)"
+        )
     if not included_models:
         raise ValueError("At least one approved open-weight model is required")
     rows: list[dict[str, Any]] = []
     for raw_name in included_models:
         name = raw_name.strip().lower()
         if name in _BLOCKED_MODELS:
-            raise ValueError(f"Non-commercial/restricted model blocked by own-guard: {name}")
+            raise ValueError(
+                f"Non-commercial/restricted model blocked by own-guard: {name}"
+            )
         if name not in _APPROVED_APPLIANCE_LICENSES:
-            raise ValueError(f"Model not in approved commercial appliance catalog: {name}")
+            raise ValueError(
+                f"Model not in approved commercial appliance catalog: {name}"
+            )
         lic = _APPROVED_APPLIANCE_LICENSES[name]
-        weight_sha = hashlib.sha256(f"{name}:{lic}:{release_version}".encode("utf-8")).hexdigest()
+        weight_sha = hashlib.sha256(
+            f"{name}:{lic}:{release_version}".encode("utf-8")
+        ).hexdigest()
         rows.append({"model_name": name, "license": lic, "weight_sha256": weight_sha})
-    sbom_sha = canonical_sha256({"release_version": release_version.strip(), "models": rows})
+    sbom_sha = canonical_sha256(
+        {"release_version": release_version.strip(), "models": rows}
+    )
     bundle_sha = canonical_sha256(
         {
             "release_version": release_version.strip(),
@@ -159,7 +189,9 @@ def compute_royalty_settlement(
 ) -> tuple[float, list[dict[str, Any]], str]:
     """Reconcile per-character voice-actor royalty payouts; hard-block revoked actors."""
     if actor_revoked:
-        raise ValueError("Voice actor license revoked; future synthesis and payout settlement blocked")
+        raise ValueError(
+            "Voice actor license revoked; future synthesis and payout settlement blocked"
+        )
     if characters_billed < 1 or characters_billed > 100_000_000:
         raise ValueError("characters_billed must be within [1, 100000000]")
     if rate_per_1k_chars <= 0 or rate_per_1k_chars > 5.0:
@@ -202,7 +234,13 @@ def plan_edge_phrase_cache(
         reg = raw_reg.strip().lower()
         if reg not in _ALLOWED_EDGE_REGIONS:
             raise ValueError(f"Unsupported edge region: {reg}")
-        pops.append({"region": reg, "hit_latency_ms": 8.5 if reg in {"us-east", "eu-central"} else 11.2, "gpu_invocations": 0})
+        pops.append(
+            {
+                "region": reg,
+                "hit_latency_ms": 8.5 if reg in {"us-east", "eu-central"} else 11.2,
+                "gpu_invocations": 0,
+            }
+        )
     cache_key_sha = canonical_sha256(
         {
             "tenant_id": tenant_id,

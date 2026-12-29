@@ -1,22 +1,12 @@
-"""Layer 1 live SQLite repository classes for Batch 15 (R02-F71..R02-F75)."""
+"""SQLite feature records and child mappings for R02 batch 15."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-import json
-import secrets
 import sqlite3
+from core.prod_records import FeatureRepository, initialize
+import secrets
 from typing import Any
-
-from core.db import db_conn
-from core.prod_auth_guard import init_prod_auth_tables
-from services.prod_batch1_repo import (
-    CrossTenantAccessError,
-    FeatureRecord,
-    IdempotencyConflictError,
-    OptimisticLockError,
-    RecordNotFoundError,
-)
+from core.prod_records import ReplayTupleAdapter
 
 BATCH15_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS rj_eleven_subtitle_jobs_f71 (
@@ -186,6 +176,11 @@ CREATE TABLE IF NOT EXISTS rj_eleven_audiobook_chapters_f75 (
     created_at TEXT NOT NULL,
     FOREIGN KEY(record_id) REFERENCES rj_eleven_audiobook_jobs_f75(id) ON DELETE CASCADE
 );
+CREATE INDEX IF NOT EXISTS idx_f71_children_record ON rj_eleven_subtitle_cues_f71 (tenant_id, record_id);
+CREATE INDEX IF NOT EXISTS idx_f72_children_record ON rj_eleven_room_tone_bands_f72 (tenant_id, record_id);
+CREATE INDEX IF NOT EXISTS idx_f73_children_record ON rj_eleven_prosody_shifts_f73 (tenant_id, record_id);
+CREATE INDEX IF NOT EXISTS idx_f74_children_record ON rj_eleven_ownguard_entries_f74 (tenant_id, record_id);
+CREATE INDEX IF NOT EXISTS idx_f75_children_record ON rj_eleven_audiobook_chapters_f75 (tenant_id, record_id);
 """
 
 _TABLE_CONFIG: dict[str, tuple[str, str, tuple[str, ...]]] = {
@@ -217,130 +212,28 @@ _TABLE_CONFIG: dict[str, tuple[str, str, tuple[str, ...]]] = {
 }
 
 
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+def init_batch15_tables(conn: sqlite3.Connection | None = None) -> None:
+    initialize(BATCH15_SCHEMA_SQL, conn)
 
 
-def init_batch15_tables() -> None:
-    with db_conn() as conn:
-        init_prod_auth_tables(conn)
-        for stmt in [s.strip() for s in BATCH15_SCHEMA_SQL.split(";") if s.strip()]:
-            conn.execute(stmt)
-
-
-class SqliteBatch15Repository:
-    """Live SQLite repository for Batch 15 parent/child tables."""
-
-    def __init__(self, feature_id: str) -> None:
-        if feature_id not in _TABLE_CONFIG:
-            raise ValueError(f"Unknown Batch 15 feature_id: {feature_id}")
-        self.feature_id = feature_id
-        self.table, self.child_table, self.extra_cols = _TABLE_CONFIG[feature_id]
-
-    def _row_to_record(self, row: sqlite3.Row) -> FeatureRecord:
-        extras = {col: row[col] for col in self.extra_cols}
-        return FeatureRecord(
-            id=row["id"],
-            tenant_id=row["tenant_id"],
-            idempotency_key=row["idempotency_key"],
-            request_hash=row["request_hash"],
-            status=row["status"],
-            payload=json.loads(row["payload_json"]),
-            audit_checksum=row["audit_checksum"],
-            version=int(row["version"]),
-            degraded_fallback=bool(row["degraded_fallback"]),
-            latency_ms=float(row["latency_ms"]),
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
-            extras=extras,
-        )
-
-    def create(
-        self,
-        *,
-        tenant_id: str,
-        idempotency_key: str,
-        request_hash: str,
-        status: str,
-        payload: dict[str, Any],
-        audit_checksum: str,
-        degraded_fallback: bool,
-        latency_ms: float,
-        extras: dict[str, Any],
-        children: list[dict[str, Any]],
-    ) -> tuple[FeatureRecord, bool]:
-        init_batch15_tables()
-        now = _now_iso()
-        with db_conn() as conn:
-            conn.execute("PRAGMA foreign_keys = ON")
-            existing = conn.execute(
-                f"SELECT * FROM {self.table} WHERE tenant_id = ? AND idempotency_key = ?",
-                (tenant_id, idempotency_key),
-            ).fetchone()
-            if existing is not None:
-                if existing["deleted_at"] is not None:
-                    raise IdempotencyConflictError("Idempotency-Key belongs to a soft-deleted record")
-                if existing["request_hash"] != request_hash:
-                    raise IdempotencyConflictError("Idempotency-Key reused with different payload")
-                return self._row_to_record(existing), True
-
-            prefix = self.feature_id.lower().replace("-", "_")
-            rec_id = f"{prefix}_{secrets.token_hex(8)}"
-            extra_values = [extras[c] for c in self.extra_cols]
-            cols = [
-                "id",
-                "tenant_id",
-                "idempotency_key",
-                "request_hash",
-                "status",
-                "payload_json",
-                *self.extra_cols,
-                "audit_checksum",
-                "version",
-                "degraded_fallback",
-                "latency_ms",
-                "deleted_at",
-                "created_at",
-                "updated_at",
-            ]
-            placeholders = ", ".join(["?"] * len(cols))
-            conn.execute(
-                f"INSERT INTO {self.table} ({', '.join(cols)}) VALUES ({placeholders})",
-                (
-                    rec_id,
-                    tenant_id,
-                    idempotency_key,
-                    request_hash,
-                    status,
-                    json.dumps(payload, sort_keys=True),
-                    *extra_values,
-                    audit_checksum,
-                    1,
-                    1 if degraded_fallback else 0,
-                    float(latency_ms),
-                    None,
-                    now,
-                    now,
-                ),
-            )
-            self._insert_children(conn, rec_id, tenant_id, children, now)
-            row = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (rec_id,)).fetchone()
-            assert row is not None
-            return self._row_to_record(row), False
+class SqliteBatch15Repository(FeatureRepository):
+    specs = _TABLE_CONFIG
+    schema = BATCH15_SCHEMA_SQL
+    result_type = ReplayTupleAdapter
 
     def _insert_children(
         self,
         conn: sqlite3.Connection,
         record_id: str,
         tenant_id: str,
-        children: list[dict[str, Any]],
+        rows: list[Any],
         now: str,
     ) -> None:
         if self.feature_id == "R02-F71":
-            for ch in children:
+            for ch in rows:
                 conn.execute(
-                    f"""
-                    INSERT INTO {self.child_table}
+                    """
+                    INSERT INTO rj_eleven_subtitle_cues_f71
                         (cue_row_id, record_id, tenant_id, cue_index, text, start_ms, end_ms, created_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
@@ -356,10 +249,10 @@ class SqliteBatch15Repository:
                     ),
                 )
         elif self.feature_id == "R02-F72":
-            for ch in children:
+            for ch in rows:
                 conn.execute(
-                    f"""
-                    INSERT INTO {self.child_table}
+                    """
+                    INSERT INTO rj_eleven_room_tone_bands_f72
                         (band_row_id, record_id, tenant_id, freq_hz, gain_db, created_at)
                     VALUES (?, ?, ?, ?, ?, ?)
                     """,
@@ -373,10 +266,10 @@ class SqliteBatch15Repository:
                     ),
                 )
         elif self.feature_id == "R02-F73":
-            for ch in children:
+            for ch in rows:
                 conn.execute(
-                    f"""
-                    INSERT INTO {self.child_table}
+                    """
+                    INSERT INTO rj_eleven_prosody_shifts_f73
                         (shift_row_id, record_id, tenant_id, shift_step, tone, pitch_semitones, speaking_rate, created_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
@@ -392,10 +285,10 @@ class SqliteBatch15Repository:
                     ),
                 )
         elif self.feature_id == "R02-F74":
-            for ch in children:
+            for ch in rows:
                 conn.execute(
-                    f"""
-                    INSERT INTO {self.child_table}
+                    """
+                    INSERT INTO rj_eleven_ownguard_entries_f74
                         (entry_row_id, record_id, tenant_id, model_name, license, sha256, allowed, created_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
@@ -411,10 +304,10 @@ class SqliteBatch15Repository:
                     ),
                 )
         elif self.feature_id == "R02-F75":
-            for ch in children:
+            for ch in rows:
                 conn.execute(
-                    f"""
-                    INSERT INTO {self.child_table}
+                    """
+                    INSERT INTO rj_eleven_audiobook_chapters_f75
                         (chapter_row_id, record_id, tenant_id, chapter_num, title, word_count, state, created_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
@@ -429,85 +322,3 @@ class SqliteBatch15Repository:
                         now,
                     ),
                 )
-
-    def get(self, *, tenant_id: str, record_id: str) -> FeatureRecord:
-        init_batch15_tables()
-        with db_conn() as conn:
-            row = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (record_id,)).fetchone()
-            if row is None or row["deleted_at"] is not None:
-                raise RecordNotFoundError(record_id)
-            if row["tenant_id"] != tenant_id:
-                raise CrossTenantAccessError(record_id)
-            return self._row_to_record(row)
-
-    def list_by_tenant(self, *, tenant_id: str, limit: int = 50) -> list[FeatureRecord]:
-        init_batch15_tables()
-        with db_conn() as conn:
-            rows = conn.execute(
-                f"""
-                SELECT * FROM {self.table}
-                WHERE tenant_id = ? AND deleted_at IS NULL
-                ORDER BY updated_at DESC
-                LIMIT ?
-                """,
-                (tenant_id, max(1, min(limit, 200))),
-            ).fetchall()
-            return [self._row_to_record(r) for r in rows]
-
-    def update(
-        self,
-        *,
-        tenant_id: str,
-        record_id: str,
-        expected_version: int,
-        status: str,
-        payload_patch: dict[str, Any] | None = None,
-    ) -> FeatureRecord:
-        init_batch15_tables()
-        now = _now_iso()
-        with db_conn() as conn:
-            row = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (record_id,)).fetchone()
-            if row is None or row["deleted_at"] is not None:
-                raise RecordNotFoundError(record_id)
-            if row["tenant_id"] != tenant_id:
-                raise CrossTenantAccessError(record_id)
-            if int(row["version"]) != expected_version:
-                raise OptimisticLockError(
-                    f"Expected version {expected_version}, found {row['version']}"
-                )
-            payload = json.loads(row["payload_json"])
-            if payload_patch:
-                payload.update(payload_patch)
-            cur = conn.execute(
-                f"""
-                UPDATE {self.table}
-                SET status = ?, payload_json = ?, version = version + 1, updated_at = ?
-                WHERE id = ? AND tenant_id = ? AND version = ? AND deleted_at IS NULL
-                """,
-                (status, json.dumps(payload, sort_keys=True), now, record_id, tenant_id, expected_version),
-            )
-            if cur.rowcount == 0:
-                raise OptimisticLockError("Concurrent update conflict")
-            updated = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (record_id,)).fetchone()
-            assert updated is not None
-            return self._row_to_record(updated)
-
-    def soft_delete(self, *, tenant_id: str, record_id: str) -> bool:
-        init_batch15_tables()
-        now = _now_iso()
-        with db_conn() as conn:
-            conn.execute("PRAGMA foreign_keys = ON")
-            row = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (record_id,)).fetchone()
-            if row is None or row["deleted_at"] is not None:
-                raise RecordNotFoundError(record_id)
-            if row["tenant_id"] != tenant_id:
-                raise CrossTenantAccessError(record_id)
-            conn.execute(
-                f"DELETE FROM {self.child_table} WHERE record_id = ? AND tenant_id = ?",
-                (record_id, tenant_id),
-            )
-            conn.execute(
-                f"UPDATE {self.table} SET deleted_at = ?, updated_at = ?, version = version + 1 WHERE id = ? AND tenant_id = ?",
-                (now, now, record_id, tenant_id),
-            )
-            return True

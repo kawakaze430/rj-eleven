@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import re
 from typing import Any
 
@@ -37,11 +38,27 @@ __all__ = [
 
 _ALLOWED_SUBTITLE_FORMATS = frozenset({"srt", "vtt", "ass"})
 _ALLOWED_DIRECTIONS = frozenset({"ltr", "rtl"})
-_ALLOWED_SENTIMENTS = frozenset({"frustrated", "angry", "anxious", "neutral", "positive"})
+_ALLOWED_SENTIMENTS = frozenset(
+    {"frustrated", "angry", "anxious", "neutral", "positive"}
+)
 _APPROVED_LICENSES = frozenset({"apache-2.0", "mit"})
-_BLOCKED_LICENSES = frozenset({"cpml", "cc-by-nc", "cc-by-nc-4.0", "research-only", "gpl-3.0"})
-_BLOCKED_CHECKPOINT_NAMES = frozenset({"xtts-v2", "f5-tts", "chattts", "fish-s2-pro", "tangoflux", "piper-gpl"})
+_BLOCKED_LICENSES = frozenset(
+    {"cpml", "cc-by-nc", "cc-by-nc-4.0", "research-only", "gpl-3.0"}
+)
+_BLOCKED_CHECKPOINT_NAMES = frozenset(
+    {"xtts-v2", "f5-tts", "chattts", "fish-s2-pro", "tangoflux", "piper-gpl"}
+)
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _timestamp(ms: int, fmt: str) -> str:
+    seconds, fraction = divmod(ms, 1000)
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    if fmt == "ass":
+        return f"{hours}:{minutes:02d}:{seconds:02d}.{fraction // 10:02d}"
+    separator = "," if fmt == "srt" else "."
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}{separator}{fraction:03d}"
 
 
 def generate_synced_subtitles(
@@ -61,20 +78,37 @@ def generate_synced_subtitles(
     if not words:
         raise ValueError("script_text cannot be empty")
     cues: list[dict[str, Any]] = []
-    lines: list[str] = ["WEBVTT"] if subtitle_format == "vtt" else []
+    lines: list[str] = ["WEBVTT", ""] if subtitle_format == "vtt" else []
+    if subtitle_format == "ass":
+        lines.extend(
+            [
+                "[Script Info]",
+                "ScriptType: v4.00+",
+                "",
+                "[Events]",
+                "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+            ]
+        )
     cursor_ms = 0
     for idx, word in enumerate(words):
         start_ms = cursor_ms
         end_ms = cursor_ms + word_duration_ms
         cursor_ms = end_ms
-        cues.append({"cue_index": idx, "text": word, "start_ms": start_ms, "end_ms": end_ms})
-        if subtitle_format == "srt":
-            lines.append(f"{idx + 1}\n{start_ms} --> {end_ms}\n{word}")
-        elif subtitle_format == "vtt":
-            lines.append(f"{start_ms} --> {end_ms}\n{word}")
+        cues.append(
+            {"cue_index": idx, "text": word, "start_ms": start_ms, "end_ms": end_ms}
+        )
+        start, end = (
+            _timestamp(start_ms, subtitle_format),
+            _timestamp(end_ms, subtitle_format),
+        )
+        if subtitle_format == "ass":
+            safe = word.replace("{", r"\{").replace("}", r"\}")
+            lines.append(f"Dialogue: 0,{start},{end},Default,,0,0,0,,{safe}")
         else:
-            lines.append(f"Dialogue: 0,{start_ms},{end_ms},Default,,0,0,0,,{word}")
-    document = "\n".join(lines)
+            if subtitle_format == "srt":
+                lines.append(str(idx + 1))
+            lines.extend([f"{start} --> {end}", html.escape(word, quote=False), ""])
+    document = "\n".join(lines) + "\n"
     cue_sha = hashlib.sha256(document.encode("utf-8")).hexdigest()
     return document, cues, cue_sha
 
@@ -139,7 +173,12 @@ def plan_deescalation_prosody(
         tone = "warm_neutral"
 
     shifts = [
-        {"shift_step": 1, "tone": tone, "pitch_semitones": pitch_st, "speaking_rate": speaking_rate}
+        {
+            "shift_step": 1,
+            "tone": tone,
+            "pitch_semitones": pitch_st,
+            "speaking_rate": speaking_rate,
+        }
     ]
     prosody_sha = canonical_sha256(
         {
@@ -166,13 +205,25 @@ def audit_model_weights_license(
         lic = str(cp.get("license", "")).strip().lower()
         sha = str(cp.get("sha256", "")).strip().lower()
         if not name or not _SHA256_RE.match(sha):
-            raise ValueError(f"Checkpoint {name or '<empty>'} requires a valid 64-char hex sha256")
-        blocked = (name in _BLOCKED_CHECKPOINT_NAMES) or (lic in _BLOCKED_LICENSES) or (lic not in _APPROVED_LICENSES)
+            raise ValueError(
+                f"Checkpoint {name or '<empty>'} requires a valid 64-char hex sha256"
+            )
+        blocked = (
+            (name in _BLOCKED_CHECKPOINT_NAMES)
+            or (lic in _BLOCKED_LICENSES)
+            or (lic not in _APPROVED_LICENSES)
+        )
         if blocked:
             all_approved = False
-        entries.append({"model_name": name, "license": lic, "sha256": sha, "allowed": not blocked})
+        entries.append(
+            {"model_name": name, "license": lic, "sha256": sha, "allowed": not blocked}
+        )
     audit_sha = canonical_sha256(
-        {"release_id": release_id.strip(), "all_approved": all_approved, "entries": entries}
+        {
+            "release_id": release_id.strip(),
+            "all_approved": all_approved,
+            "entries": entries,
+        }
     )
     return all_approved, entries, audit_sha
 
@@ -197,7 +248,14 @@ def plan_audiobook_production_queue(
         if word_count < 1:
             raise ValueError("Each chapter requires word_count >= 1")
         state = "skipped_done" if idx < resume_from_chapter else "queued"
-        rows.append({"chapter_num": idx, "title": title, "word_count": word_count, "state": state})
+        rows.append(
+            {
+                "chapter_num": idx,
+                "title": title,
+                "word_count": word_count,
+                "state": state,
+            }
+        )
     pending_count = sum(1 for r in rows if r["state"] == "queued")
     queue_sha = canonical_sha256(
         {

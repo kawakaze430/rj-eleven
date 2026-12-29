@@ -42,21 +42,29 @@ __all__ = [
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
 
-def sign_dkim_envelope(tenant_id: str, domain: str, recipient: str, subject: str) -> tuple[str, str]:
+def sign_dkim_envelope(
+    tenant_id: str, domain: str, recipient: str, subject: str
+) -> tuple[str, str]:
     """Validate email headers against CRLF injection, hash recipient PII, and sign DKIM envelope."""
     if "\r" in subject or "\n" in subject or "\r" in domain or "\n" in domain:
         raise ValueError("CRLF header injection detected")
     if not _EMAIL_RE.match(recipient):
         raise ValueError("Invalid recipient email address")
     recipient_sha = hashlib.sha256(recipient.lower().encode("utf-8")).hexdigest()
-    msg = f"dkim:v1:{tenant_id}:{domain.lower()}:{recipient_sha}:{subject}".encode("utf-8")
+    msg = f"dkim:v1:{tenant_id}:{domain.lower()}:{recipient_sha}:{subject}".encode(
+        "utf-8"
+    )
     sig = hmac.new(get_validated_signing_secret(), msg, hashlib.sha256).hexdigest()
     return recipient_sha, sig
 
 
-def verify_dkim_envelope(tenant_id: str, domain: str, recipient_sha: str, subject: str, signature: str) -> bool:
+def verify_dkim_envelope(
+    tenant_id: str, domain: str, recipient_sha: str, subject: str, signature: str
+) -> bool:
     """Constant-time verification of DKIM envelope HMAC-SHA256 signature."""
-    msg = f"dkim:v1:{tenant_id}:{domain.lower()}:{recipient_sha}:{subject}".encode("utf-8")
+    msg = f"dkim:v1:{tenant_id}:{domain.lower()}:{recipient_sha}:{subject}".encode(
+        "utf-8"
+    )
     expected = hmac.new(get_validated_signing_secret(), msg, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, signature)
 
@@ -77,7 +85,9 @@ def map_scim_groups_to_rebac(
                 "resource": item["resource"],
             }
         )
-    chain_hash = canonical_sha256({"prev": prev_chain_hash, "tenant_id": tenant_id, "tuples": tuples})
+    chain_hash = canonical_sha256(
+        {"prev": prev_chain_hash, "tenant_id": tenant_id, "tuples": tuples}
+    )
     return tuples, chain_hash
 
 

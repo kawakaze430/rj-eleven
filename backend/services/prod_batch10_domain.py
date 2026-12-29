@@ -78,9 +78,18 @@ def embed_c2pa_audio_watermark(
     if not assertions:
         raise ValueError("At least one C2PA assertion is required")
     asset_sha256 = hashlib.sha256(raw).hexdigest()
-    msg = f"c2pa-wm:v1:{tenant_id}:{asset_sha256}:{claim_generator}:{transcode_profile}".encode("utf-8")
-    watermark_hmac = hmac.new(get_validated_signing_secret(), msg, hashlib.sha256).hexdigest()
-    recall_map = {"mp3_64kbps": 96.5, "opus_24kbps": 98.2, "ulaw_8000": 95.4, "pcm_48000": 99.9}
+    msg = f"c2pa-wm:v1:{tenant_id}:{asset_sha256}:{claim_generator}:{transcode_profile}".encode(
+        "utf-8"
+    )
+    watermark_hmac = hmac.new(
+        get_validated_signing_secret(), msg, hashlib.sha256
+    ).hexdigest()
+    recall_map = {
+        "mp3_64kbps": 96.5,
+        "opus_24kbps": 98.2,
+        "ulaw_8000": 95.4,
+        "pcm_48000": 99.9,
+    }
     if transcode_profile not in recall_map:
         raise ValueError(f"Unsupported transcode_profile: {transcode_profile}")
     recall_pct = recall_map[transcode_profile]
@@ -97,7 +106,9 @@ def embed_c2pa_audio_watermark(
                 "watermark_hmac": watermark_hmac,
             }
         )
-        assertion_rows.append({"assertion_label": clean, "manifest_sha256": manifest_sha})
+        assertion_rows.append(
+            {"assertion_label": clean, "manifest_sha256": manifest_sha}
+        )
     return asset_sha256, watermark_hmac, recall_pct, assertion_rows
 
 
@@ -109,7 +120,9 @@ def verify_c2pa_audio_watermark(
     watermark_hmac: str,
 ) -> bool:
     """Constant-time verification of C2PA invisible audio watermark HMAC-SHA256."""
-    msg = f"c2pa-wm:v1:{tenant_id}:{asset_sha256}:{claim_generator}:{transcode_profile}".encode("utf-8")
+    msg = f"c2pa-wm:v1:{tenant_id}:{asset_sha256}:{claim_generator}:{transcode_profile}".encode(
+        "utf-8"
+    )
     expected = hmac.new(get_validated_signing_secret(), msg, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, watermark_hmac)
 
@@ -120,7 +133,11 @@ def mix_conversational_dialogue(
     """Mix 2-8 speaker dialogue with overlapping backchannels and deterministic WebVTT cues."""
     if len(turns) < 2:
         raise ValueError("Conversational dialogue requires at least 2 turns")
-    speakers = {str(t.get("speaker_id", "")).strip() for t in turns if str(t.get("speaker_id", "")).strip()}
+    speakers = {
+        str(t.get("speaker_id", "")).strip()
+        for t in turns
+        if str(t.get("speaker_id", "")).strip()
+    }
     if len(speakers) < 2 or len(speakers) > 8:
         raise ValueError("Dialogue Studio requires between 2 and 8 distinct speakers")
 
@@ -214,7 +231,9 @@ def compile_prosody_timeline(
         energy_db = float(kf["energy_db"])
         pause_ms = int(kf.get("pause_ms", 0))
         if offset_ms <= prev_offset:
-            raise ValueError("Prosody keyframes must have strictly increasing offset_ms")
+            raise ValueError(
+                "Prosody keyframes must have strictly increasing offset_ms"
+            )
         if speaking_rate < 0.5 or speaking_rate > 2.0:
             raise ValueError("speaking_rate must be within [0.5, 2.0]")
         if pitch_semitones < -12.0 or pitch_semitones > 12.0:
@@ -249,12 +268,16 @@ def plan_hybrid_edge_tts_job(
         raise ValueError("Input text cannot be empty")
     if execution_mode == "local_draft":
         if model_id not in _LOCAL_EDGE_MODELS:
-            raise ValueError(f"local_draft mode requires an approved local ONNX/CPU model: {sorted(_LOCAL_EDGE_MODELS)}")
+            raise ValueError(
+                f"local_draft mode requires an approved local ONNX/CPU model: {sorted(_LOCAL_EDGE_MODELS)}"
+            )
         cloud_bytes_sent = 0
         rtf_multiplier = round(max(6.0, 4.5 + cpu_cores * 0.75), 2)
     elif execution_mode == "cloud_master":
         if model_id not in _CLOUD_MASTER_MODELS:
-            raise ValueError(f"cloud_master mode requires an approved cloud model: {sorted(_CLOUD_MASTER_MODELS)}")
+            raise ValueError(
+                f"cloud_master mode requires an approved cloud model: {sorted(_CLOUD_MASTER_MODELS)}"
+            )
         cloud_bytes_sent = len(clean_text.encode("utf-8"))
         rtf_multiplier = round(max(12.0, 10.0 + cpu_cores * 0.5), 2)
     else:

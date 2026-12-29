@@ -277,7 +277,15 @@ export async function apiFetch(
     const error = await errorFromResponse(res);
     const detail = error.detail.toLowerCase();
     const adminGate = error.status === 403 && detail.includes("admin api key");
-    if (__WEB_DEPLOYMENT__ && (error.status === 401 || adminGate)) {
+    // The Studio key is independent of the web host's PIN or admin session.
+    const studioDetail = error.payload?.detail;
+    const studioChallenge =
+      path.startsWith("/api/v2/rj_eleven/") &&
+      studioDetail !== null &&
+      typeof studioDetail === "object" &&
+      "code" in studioDetail &&
+      studioDetail.code === "UNAUTHENTICATED";
+    if (__WEB_DEPLOYMENT__ && !studioChallenge && (error.status === 401 || adminGate)) {
       const mode = detail.includes("api key") ? "apikey" : "pin";
       const currentSession = getAdminSession(absoluteApiBase());
       const staleResponse =

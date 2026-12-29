@@ -890,19 +890,9 @@ def _phase_a_finalize() -> None:
         return
     for _mod in _router_modules:
         app.include_router(_mod.router)
-    import importlib as _importlib
-    import pkgutil as _pkgutil
-    import api.routers as _prod_routers_pkg
+    from api.prod_routes import install_studio_routes
 
-    for _mod_info in sorted(
-        _pkgutil.iter_modules(_prod_routers_pkg.__path__),
-        key=lambda m: m.name,
-    ):
-        if not _mod_info.name.startswith("prod_f"):
-            continue
-        _prod_mod = _importlib.import_module(f"api.routers.{_mod_info.name}")
-        app.include_router(_prod_mod.router)
-        app.include_router(_prod_mod.alias_router)
+    install_studio_routes(app)
 
     # MCP server sub-mounted at /mcp; its session manager is stashed on
     # app.state for Phase B to run. Opt-out via OMNIVOICE_MCP_DISABLE=1;
@@ -2165,7 +2155,7 @@ class BackendMarkerMiddleware:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
                 headers.setdefault(BACKEND_MARKER_HEADER, _backend_marker_value())
-                if str(scope.get("path", "")).startswith("/api/auth/"):
+                if str(scope.get("path", "")).startswith(("/api/auth/", "/api/v2/rj_eleven/")):
                     headers["cache-control"] = "no-store"
             await send(message)
 

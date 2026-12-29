@@ -51,8 +51,14 @@ def chunk_longform_with_continuity(
 ) -> tuple[float, list[dict[str, Any]], str]:
     """Deterministically split long-form narration into sentence chunks with 15ms overlap-add and >=0.92 cosine sim."""
     if overlap_ms != 15:
-        raise ValueError("Long-form anti-drift stitcher requires exact 15ms overlap-add")
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", manuscript_text.strip()) if s.strip()]
+        raise ValueError(
+            "Long-form anti-drift stitcher requires exact 15ms overlap-add"
+        )
+    sentences = [
+        s.strip()
+        for s in re.split(r"(?<=[.!?])\s+", manuscript_text.strip())
+        if s.strip()
+    ]
     if not sentences:
         raise ValueError("manuscript_text cannot be empty")
     chunks: list[dict[str, Any]] = []
@@ -89,7 +95,9 @@ def plan_brand_voice_lora(
     if base_model not in _APPROVED_LORA_BASE_MODELS:
         raise ValueError(f"Unsupported or non-commercial base_model: {base_model}")
     if clean_audio_minutes < 10.0 or clean_audio_minutes > 30.0:
-        raise ValueError("Brand-Voice LoRA requires 10 to 30 minutes of clean studio audio")
+        raise ValueError(
+            "Brand-Voice LoRA requires 10 to 30 minutes of clean studio audio"
+        )
     if epochs < 1 or epochs > 20:
         raise ValueError("epochs must be within [1, 20]")
     hot_swap_ms = 95 if base_model == "qwen3-tts-1.7b" else 130
@@ -109,7 +117,10 @@ def plan_brand_voice_lora(
 
 
 def _derive_tenant_aes_key(tenant_id: str, key_version: int) -> bytes:
-    seed = get_validated_signing_secret() + f"|r02-f58|{tenant_id}|v{key_version}".encode("utf-8")
+    seed = (
+        get_validated_signing_secret()
+        + f"|r02-f58|{tenant_id}|v{key_version}".encode("utf-8")
+    )
     return hashlib.sha256(seed).digest()
 
 
@@ -162,7 +173,12 @@ def plan_expressive_s2s_transfer(
         raise ValueError("Prosody F0 correlation must be >= 0.85")
     if speaker_sim < 0.88 or speaker_sim > 1.0:
         raise ValueError("Target speaker similarity must be >= 0.88")
-    metrics = [{"f0_correlation": round(f0_correlation, 4), "speaker_sim": round(speaker_sim, 4)}]
+    metrics = [
+        {
+            "f0_correlation": round(f0_correlation, 4),
+            "speaker_sim": round(speaker_sim, 4),
+        }
+    ]
     transfer_sha = canonical_sha256(
         {
             "guide_sha256": hashlib.sha256(raw).hexdigest(),
@@ -192,7 +208,9 @@ def plan_multilingual_meeting_recap(
         att_id = str(item.get("attendee_id", "")).strip()
         lang = str(item.get("target_language", "")).strip()
         if not att_id or not lang:
-            raise ValueError("Each attendee entry requires attendee_id and target_language")
+            raise ValueError(
+                "Each attendee entry requires attendee_id and target_language"
+            )
         tracks.append(
             {
                 "attendee_id": att_id,
@@ -204,7 +222,9 @@ def plan_multilingual_meeting_recap(
     recap_sha = canonical_sha256(
         {
             "meeting_id": meeting_id.strip(),
-            "script_sha256": hashlib.sha256(summary_script.strip().encode("utf-8")).hexdigest(),
+            "script_sha256": hashlib.sha256(
+                summary_script.strip().encode("utf-8")
+            ).hexdigest(),
             "tracks": tracks,
         }
     )

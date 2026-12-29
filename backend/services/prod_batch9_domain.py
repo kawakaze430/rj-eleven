@@ -58,8 +58,13 @@ def plan_grpc_synth_turn(
     if not combined:
         raise ValueError("Text deltas cannot be empty")
     clauses = [c.strip() for c in re.split(r"(?<=[.!?,])\s+", combined) if c.strip()]
-    frames = [{"frame_seq": idx + 1, "clause_text": clause, "frame_ms": frame_ms} for idx, clause in enumerate(clauses)]
-    stream_sha = canonical_sha256({"codec": codec, "frame_ms": frame_ms, "frames": frames})
+    frames = [
+        {"frame_seq": idx + 1, "clause_text": clause, "frame_ms": frame_ms}
+        for idx, clause in enumerate(clauses)
+    ]
+    stream_sha = canonical_sha256(
+        {"codec": codec, "frame_ms": frame_ms, "frames": frames}
+    )
     return frames, stream_sha
 
 
@@ -81,8 +86,12 @@ def compute_barge_in_billing_cut(
         raise ValueError("unit_cost_micros must be >= 1")
     billed_micros = acked_seq * unit_cost_micros
     saved_micros = (submitted_frames - acked_seq) * unit_cost_micros
-    msg = f"bargein:v1:{tenant_id}:{turn_epoch}:{acked_seq}:{billed_micros}".encode("utf-8")
-    receipt_hmac = hmac.new(get_validated_signing_secret(), msg, hashlib.sha256).hexdigest()
+    msg = f"bargein:v1:{tenant_id}:{turn_epoch}:{acked_seq}:{billed_micros}".encode(
+        "utf-8"
+    )
+    receipt_hmac = hmac.new(
+        get_validated_signing_secret(), msg, hashlib.sha256
+    ).hexdigest()
     return billed_micros, saved_micros, receipt_hmac
 
 
@@ -195,13 +204,25 @@ def attest_biometric_voice_consent(
     """Hard-block cloning without ReBAC consent & liveness threshold; sign HMAC-SHA256 receipt."""
     if not rebac_tuple_granted:
         raise ValueError("Missing required r22:speaker#clone_consent ReBAC tuple")
-    if embedding_similarity < 0.85 or embedding_similarity > 1.0:
-        raise ValueError("Biometric speaker similarity below required 0.85 liveness threshold")
+    if not 0.85 <= embedding_similarity <= 1.0:
+        raise ValueError(
+            "Biometric speaker similarity below required 0.85 liveness threshold"
+        )
     if len(challenge_passphrase.strip()) < 8:
         raise ValueError("Challenge passphrase must be at least 8 characters")
-    challenge_sha = hashlib.sha256(challenge_passphrase.strip().encode("utf-8")).hexdigest()
-    msg = f"voice-consent:v1:{tenant_id}:{speaker_id}:{challenge_sha}:{embedding_similarity:.4f}".encode("utf-8")
-    receipt_hmac = hmac.new(get_validated_signing_secret(), msg, hashlib.sha256).hexdigest()
+    challenge_sha = hmac.digest(
+        get_validated_signing_secret(),
+        b"consent-challenge:v1:"
+        + canonical_sha256([tenant_id, speaker_id]).encode()
+        + challenge_passphrase.strip().encode(),
+        "sha256",
+    ).hex()
+    msg = f"voice-consent:v1:{tenant_id}:{speaker_id}:{challenge_sha}:{embedding_similarity:.4f}".encode(
+        "utf-8"
+    )
+    receipt_hmac = hmac.new(
+        get_validated_signing_secret(), msg, hashlib.sha256
+    ).hexdigest()
     return challenge_sha, receipt_hmac
 
 
@@ -213,6 +234,8 @@ def verify_consent_receipt(
     receipt_hmac: str,
 ) -> bool:
     """Constant-time verification of biometric voice-consent HMAC-SHA256 receipt."""
-    msg = f"voice-consent:v1:{tenant_id}:{speaker_id}:{challenge_sha}:{embedding_similarity:.4f}".encode("utf-8")
+    msg = f"voice-consent:v1:{tenant_id}:{speaker_id}:{challenge_sha}:{embedding_similarity:.4f}".encode(
+        "utf-8"
+    )
     expected = hmac.new(get_validated_signing_secret(), msg, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, receipt_hmac)

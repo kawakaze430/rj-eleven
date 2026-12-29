@@ -11,75 +11,23 @@ import hmac
 import json
 import os
 import secrets
-import time
 from typing import Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from core.prod_auth_guard import derive_aes256_key, get_validated_signing_secret
 
-# Strict per-tenant resilience state (never global cross-tenant degraded singletons)
-_DEGRADED_TENANTS: set[str] = set()
-_CIRCUIT_FAILURES: dict[str, deque[float]] = {}
-_RATE_BUCKETS: dict[str, tuple[float, float]] = {}
-
-CIRCUIT_FAILURE_THRESHOLD = 5
-CIRCUIT_WINDOW_SECONDS = 30.0
-RATE_BUCKET_CAPACITY = 60.0
-RATE_BUCKET_REFILL_PER_SEC = 10.0
-
-
-def reset_resilience_state() -> None:
-    """Reset in-process resilience windows for deterministic testing."""
-    _DEGRADED_TENANTS.clear()
-    _CIRCUIT_FAILURES.clear()
-    _RATE_BUCKETS.clear()
-
-
-def set_tenant_degraded(tenant_id: str, degraded: bool) -> None:
-    if degraded:
-        _DEGRADED_TENANTS.add(tenant_id)
-    else:
-        _DEGRADED_TENANTS.discard(tenant_id)
-
-
-def record_tenant_pool_failure(tenant_id: str, *, now: float | None = None) -> bool:
-    """Record a downstream pool failure; returns True if circuit breaker is now open."""
-    ts = now if now is not None else time.monotonic()
-    bucket = _CIRCUIT_FAILURES.setdefault(tenant_id, deque())
-    cutoff = ts - CIRCUIT_WINDOW_SECONDS
-    while bucket and bucket[0] < cutoff:
-        bucket.popleft()
-    bucket.append(ts)
-    if len(bucket) >= CIRCUIT_FAILURE_THRESHOLD:
-        _DEGRADED_TENANTS.add(tenant_id)
-        return True
-    return False
-
-
-def is_tenant_degraded(tenant_id: str) -> bool:
-    return tenant_id in _DEGRADED_TENANTS
-
-
-def consume_rate_token(
-    tenant_id: str,
-    feature_id: str,
-    *,
-    capacity: float = RATE_BUCKET_CAPACITY,
-    refill_per_sec: float = RATE_BUCKET_REFILL_PER_SEC,
-) -> tuple[bool, float]:
-    """Per-tenant adaptive token-bucket rate limiter. Returns (allowed, retry_after_sec)."""
-    key = f"{tenant_id}:{feature_id}"
-    now = time.monotonic()
-    tokens, last_ts = _RATE_BUCKETS.get(key, (capacity, now))
-    elapsed = max(0.0, now - last_ts)
-    tokens = min(capacity, tokens + elapsed * refill_per_sec)
-    if tokens < 1.0:
-        _RATE_BUCKETS[key] = (tokens, now)
-        retry_after = max(0.1, (1.0 - tokens) / max(refill_per_sec, 0.001))
-        return False, round(retry_after, 2)
-    _RATE_BUCKETS[key] = (tokens - 1.0, now)
-    return True, 0.0
+from core.prod_state import (
+    consume_rate_token as consume_rate_token,
+    is_tenant_degraded as is_tenant_degraded,
+    record_tenant_pool_failure as record_tenant_pool_failure,
+    reset_resilience_state as reset_resilience_state,
+    set_tenant_degraded as set_tenant_degraded,
+    CIRCUIT_FAILURE_THRESHOLD as CIRCUIT_FAILURE_THRESHOLD,
+    CIRCUIT_WINDOW_SECONDS as CIRCUIT_WINDOW_SECONDS,
+    RATE_BUCKET_CAPACITY as RATE_BUCKET_CAPACITY,
+    RATE_BUCKET_REFILL_PER_SEC as RATE_BUCKET_REFILL_PER_SEC,
+)
 
 
 def canonical_sha256(payload: Any) -> str:
@@ -125,7 +73,9 @@ def encrypt_aes256_gcm(purpose: str, plaintext: bytes, aad: bytes) -> tuple[str,
     )
 
 
-def decrypt_aes256_gcm(purpose: str, ciphertext_b64: str, nonce_b64: str, aad: bytes) -> bytes:
+def decrypt_aes256_gcm(
+    purpose: str, ciphertext_b64: str, nonce_b64: str, aad: bytes
+) -> bytes:
     """Decrypt AES-256-GCM ciphertext with authenticated associated data."""
     key = derive_aes256_key(purpose)
     ciphertext = base64.b64decode(ciphertext_b64.encode("ascii"))

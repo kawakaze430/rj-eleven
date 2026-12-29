@@ -24,25 +24,25 @@ jobs:
       pull-requests: read
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@f4a75cfd619ee5ce8d5b864b0d183aff3c69b55a # v2.13.1
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
       - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
 
       - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version-file: ".nvmrc"
 
       - name: Verify standalone checkout and commit identities
         run: |
@@ -80,32 +80,31 @@ jobs:
           exit 1
 
       - name: Harden Runner
-        uses: step-security/harden-runner@f4a75cfd619ee5ce8d5b864b0d183aff3c69b55a # v2.13.1
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
       - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
 
       - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version-file: ".nvmrc"
 
-      - name: Install Python test tooling
-        run: |
-          python3 -m pip install --upgrade pip
-          python3 -m pip install ruff pytest pytest-asyncio fastapi httpx pydantic cryptography
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install locked CPU dependencies
+        run: uv sync --locked --no-group cuda --group cpu
 
       - name: Run ruff lint check
-        run: ruff check backend/core/prod_auth_guard.py scripts/ci/run_pytest_json.py tests/test_prod_auth_guard.py
+        run: uv run --no-sync ruff check backend scripts/ci tests/test_prod_*.py
 
       - name: Run verification test suite with JSON report
         env:
@@ -114,9 +113,9 @@ jobs:
           PYTHONPATH: "backend:."
         run: |
           mkdir -p artifacts/ci
-          python3 scripts/ci/run_pytest_json.py \
+          uv run --no-sync python scripts/ci/run_pytest_json.py \
             --report artifacts/ci/pytest-report.json \
-            tests/test_prod_auth_guard.py tests/test_no_hardcoded_cjk.py
+            tests/test_prod_*.py tests/test_no_hardcoded_cjk.py
 
       - name: Validate JSON test report via fail-closed gate
         run: node scripts/ci/verify-pr-evidence.mjs --test-report artifacts/ci/pytest-report.json

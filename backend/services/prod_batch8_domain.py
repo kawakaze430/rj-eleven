@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
-from typing import Any
 
 from core.prod_auth_guard import get_validated_signing_secret
 from services.prod_batch1_domain import (
@@ -39,9 +38,18 @@ __all__ = [
 ]
 
 _VALID_REGIONS = frozenset(
-    {"us-east-1", "us-west-2", "eu-central-1", "eu-west-1", "ap-south-1", "ap-northeast-1"}
+    {
+        "us-east-1",
+        "us-west-2",
+        "eu-central-1",
+        "eu-west-1",
+        "ap-south-1",
+        "ap-northeast-1",
+    }
 )
-_REQUIRED_WEB_ROUTES = frozenset({"/studio", "/voices", "/dubbing", "/api-keys", "/usage"})
+_REQUIRED_WEB_ROUTES = frozenset(
+    {"/studio", "/voices", "/dubbing", "/api-keys", "/usage"}
+)
 _VALID_AUTH_MODES = frozenset({"oidc", "saml", "passkey", "api_key"})
 _VALID_DESKTOP_OS = frozenset({"windows", "macos", "linux"})
 _VALID_ACCELERATORS = frozenset({"onnx", "coreml", "cuda", "cpu"})
@@ -70,9 +78,13 @@ def plan_active_active_replication(
     topology = [{"region_code": home_region, "role": "primary"}] + [
         {"region_code": r, "role": "active_replica"} for r in unique_replicas
     ]
-    ring_sha = canonical_sha256({"tenant_id": tenant_id, "topology": topology, "rpo_seconds": rpo_seconds})
+    ring_sha = canonical_sha256(
+        {"tenant_id": tenant_id, "topology": topology, "rpo_seconds": rpo_seconds}
+    )
     msg = f"geodns:v1:{tenant_id}:{home_region}:{ring_sha}".encode("utf-8")
-    token_hmac = hmac.new(get_validated_signing_secret(), msg, hashlib.sha256).hexdigest()
+    token_hmac = hmac.new(
+        get_validated_signing_secret(), msg, hashlib.sha256
+    ).hexdigest()
     return ring_sha, token_hmac, topology
 
 
@@ -87,13 +99,17 @@ def negotiate_federated_handshake(
     if partner_org_id.strip() == tenant_id.strip():
         raise ValueError("Self-federation with the same tenant_id is forbidden")
     if ttl_seconds < 60 or ttl_seconds > 86400:
-        raise ValueError("Federation handshake TTL must be between 60 and 86400 seconds")
+        raise ValueError(
+            "Federation handshake TTL must be between 60 and 86400 seconds"
+        )
     negotiated = sorted(set(offered_scopes) & set(requested_scopes))
     if not negotiated:
         raise ValueError("No overlapping scopes negotiated between organizations")
     scope_digest = canonical_sha256({"scopes": negotiated, "ttl_seconds": ttl_seconds})
     msg = f"federation:v1:{tenant_id}:{partner_org_id}:{scope_digest}".encode("utf-8")
-    handshake_hmac = hmac.new(get_validated_signing_secret(), msg, hashlib.sha256).hexdigest()
+    handshake_hmac = hmac.new(
+        get_validated_signing_secret(), msg, hashlib.sha256
+    ).hexdigest()
     return negotiated, handshake_hmac
 
 
@@ -105,7 +121,9 @@ def verify_federated_handshake(
     handshake_hmac: str,
 ) -> bool:
     """Constant-time verification of cross-org federated handshake HMAC."""
-    scope_digest = canonical_sha256({"scopes": sorted(set(negotiated_scopes)), "ttl_seconds": ttl_seconds})
+    scope_digest = canonical_sha256(
+        {"scopes": sorted(set(negotiated_scopes)), "ttl_seconds": ttl_seconds}
+    )
     msg = f"federation:v1:{tenant_id}:{partner_org_id}:{scope_digest}".encode("utf-8")
     expected = hmac.new(get_validated_signing_secret(), msg, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, handshake_hmac)
@@ -120,17 +138,25 @@ def validate_standalone_web_manifest(
 ) -> tuple[list[str], str]:
     """Verify standalone L1 SaaS web routes and zero P4 cloud dependency."""
     if sonora_cloud_dependency:
-        raise ValueError("Standalone web application must have zero P4 Sonora Voice Cloud dependency")
+        raise ValueError(
+            "Standalone web application must have zero P4 Sonora Voice Cloud dependency"
+        )
     route_set = set(routes)
     missing = sorted(_REQUIRED_WEB_ROUTES - route_set)
     if missing:
-        raise ValueError(f"Missing required standalone web routes: {', '.join(missing)}")
+        raise ValueError(
+            f"Missing required standalone web routes: {', '.join(missing)}"
+        )
     invalid_auth = sorted(set(auth_modes) - _VALID_AUTH_MODES)
     if invalid_auth or not auth_modes:
         raise ValueError(f"Unsupported or empty auth modes: {', '.join(invalid_auth)}")
     ordered_routes = sorted(route_set)
     manifest_sha = canonical_sha256(
-        {"workspace_slug": workspace_slug, "routes": ordered_routes, "auth_modes": sorted(set(auth_modes))}
+        {
+            "workspace_slug": workspace_slug,
+            "routes": ordered_routes,
+            "auth_modes": sorted(set(auth_modes)),
+        }
     )
     return ordered_routes, manifest_sha
 
@@ -160,7 +186,12 @@ def reconcile_desktop_offline_deltas(
             )
     merged = {**remote_map, **local_map}
     merkle_sha = canonical_sha256(
-        {"device_os": device_os, "runtime_backend": runtime_backend, "merged": merged, "conflicts": conflicts}
+        {
+            "device_os": device_os,
+            "runtime_backend": runtime_backend,
+            "merged": merged,
+            "conflicts": conflicts,
+        }
     )
     return conflicts, merkle_sha
 
@@ -175,13 +206,27 @@ def verify_platform_integration_contract(
 ) -> tuple[list[str], str]:
     """Verify Wave-1 platform integration contract while enforcing standalone independence."""
     if not standalone_verified:
-        raise ValueError("Platform integration requires verified standalone independence")
+        raise ValueError(
+            "Platform integration requires verified standalone independence"
+        )
     if not _SEMVER_RE.match(sdk_version):
         raise ValueError(f"Frozen SDK version must be semver X.Y.Z: {sdk_version}")
     unique_caps = sorted(set(capabilities))
     if not unique_caps:
-        raise ValueError("At least one capability must be wired for platform integration")
-    cap_sha = canonical_sha256({"target_platform": target_platform, "sdk_version": sdk_version, "capabilities": unique_caps})
-    msg = f"platform-wave1:v1:{tenant_id}:{target_platform}:{sdk_version}:{cap_sha}".encode("utf-8")
-    attestation = hmac.new(get_validated_signing_secret(), msg, hashlib.sha256).hexdigest()
+        raise ValueError(
+            "At least one capability must be wired for platform integration"
+        )
+    cap_sha = canonical_sha256(
+        {
+            "target_platform": target_platform,
+            "sdk_version": sdk_version,
+            "capabilities": unique_caps,
+        }
+    )
+    msg = f"platform-wave1:v1:{tenant_id}:{target_platform}:{sdk_version}:{cap_sha}".encode(
+        "utf-8"
+    )
+    attestation = hmac.new(
+        get_validated_signing_secret(), msg, hashlib.sha256
+    ).hexdigest()
     return unique_caps, attestation

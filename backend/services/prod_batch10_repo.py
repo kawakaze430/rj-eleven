@@ -1,22 +1,11 @@
-"""Layer 1 live SQLite repository classes for Batch 10 (R02-F46..R02-F50)."""
+"""SQLite feature records and child mappings for R02 batch 10."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-import json
-import secrets
 import sqlite3
+from core.prod_records import FeatureRepository, initialize
+import secrets
 from typing import Any
-
-from core.db import db_conn
-from core.prod_auth_guard import init_prod_auth_tables
-from services.prod_batch1_repo import (
-    CrossTenantAccessError,
-    FeatureRecord,
-    IdempotencyConflictError,
-    OptimisticLockError,
-    RecordNotFoundError,
-)
 
 BATCH10_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS rj_eleven_c2pa_watermarks_f46 (
@@ -185,6 +174,11 @@ CREATE TABLE IF NOT EXISTS rj_eleven_edge_runtime_telemetry_f50 (
     created_at TEXT NOT NULL,
     FOREIGN KEY(record_id) REFERENCES rj_eleven_edge_runtime_jobs_f50(id) ON DELETE CASCADE
 );
+CREATE INDEX IF NOT EXISTS idx_f46_children_record ON rj_eleven_c2pa_assertions_f46 (tenant_id, record_id);
+CREATE INDEX IF NOT EXISTS idx_f47_children_record ON rj_eleven_dialogue_turns_f47 (tenant_id, record_id);
+CREATE INDEX IF NOT EXISTS idx_f48_children_record ON rj_eleven_viseme_points_f48 (tenant_id, record_id);
+CREATE INDEX IF NOT EXISTS idx_f49_children_record ON rj_eleven_prosody_keyframes_f49 (tenant_id, record_id);
+CREATE INDEX IF NOT EXISTS idx_f50_children_record ON rj_eleven_edge_runtime_telemetry_f50 (tenant_id, record_id);
 """
 
 _TABLE_SPECS: dict[str, tuple[str, str, tuple[str, ...]]] = {
@@ -217,111 +211,19 @@ _TABLE_SPECS: dict[str, tuple[str, str, tuple[str, ...]]] = {
 
 
 def init_batch10_tables(conn: sqlite3.Connection | None = None) -> None:
-    if conn is not None:
-        init_prod_auth_tables(conn)
-        conn.executescript(BATCH10_SCHEMA_SQL)
-        conn.commit()
-        return
-    with db_conn() as c:
-        init_prod_auth_tables(c)
-        c.executescript(BATCH10_SCHEMA_SQL)
-        c.commit()
+    initialize(BATCH10_SCHEMA_SQL, conn)
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-class SqliteBatch10Repository:
-    def __init__(self, feature_id: str) -> None:
-        if feature_id not in _TABLE_SPECS:
-            raise ValueError(f"Unsupported Batch 10 feature: {feature_id}")
-        self.feature_id = feature_id
-        self.table, self.child_table, self.extra_cols = _TABLE_SPECS[feature_id]
-
-    def _row_to_record(self, row: sqlite3.Row) -> FeatureRecord:
-        extras = {col: row[col] for col in self.extra_cols}
-        return FeatureRecord(
-            id=str(row["id"]),
-            tenant_id=str(row["tenant_id"]),
-            idempotency_key=str(row["idempotency_key"]),
-            request_hash=str(row["request_hash"]),
-            status=str(row["status"]),
-            payload=json.loads(str(row["payload_json"])),
-            audit_checksum=str(row["audit_checksum"]),
-            version=int(row["version"]),
-            degraded_fallback=bool(row["degraded_fallback"]),
-            latency_ms=float(row["latency_ms"]),
-            created_at=str(row["created_at"]),
-            updated_at=str(row["updated_at"]),
-            extras=extras,
-        )
-
-    def create(
-        self,
-        *,
-        record_id: str,
-        tenant_id: str,
-        idempotency_key: str,
-        request_hash: str,
-        status: str,
-        payload: dict[str, Any],
-        audit_checksum: str,
-        degraded_fallback: bool,
-        latency_ms: float,
-        extras: dict[str, Any],
-        child_rows: list[dict[str, Any]] | None = None,
-    ) -> tuple[FeatureRecord, bool]:
-        now = _utc_now()
-        with db_conn() as conn:
-            init_batch10_tables(conn)
-            existing = conn.execute(
-                f"SELECT * FROM {self.table} WHERE tenant_id = ? AND idempotency_key = ?",
-                (tenant_id, idempotency_key),
-            ).fetchone()
-            if existing is not None:
-                if existing["deleted_at"] is not None:
-                    raise IdempotencyConflictError("Idempotency-Key references a deleted record and cannot be resurrected")
-                if str(existing["request_hash"]) != request_hash:
-                    raise IdempotencyConflictError("Idempotency-Key reused with different request payload")
-                return self._row_to_record(existing), False
-
-            c1, c2, c3 = self.extra_cols
-            conn.execute(
-                f"INSERT INTO {self.table} "
-                f"(id, tenant_id, idempotency_key, request_hash, status, payload_json, "
-                f"{c1}, {c2}, {c3}, audit_checksum, version, degraded_fallback, latency_ms, "
-                f"deleted_at, created_at, updated_at) "
-                f"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL, ?, ?)",
-                (
-                    record_id,
-                    tenant_id,
-                    idempotency_key,
-                    request_hash,
-                    status,
-                    json.dumps(payload, sort_keys=True),
-                    extras[c1],
-                    extras[c2],
-                    extras[c3],
-                    audit_checksum,
-                    1 if degraded_fallback else 0,
-                    round(latency_ms, 3),
-                    now,
-                    now,
-                ),
-            )
-            self._insert_children(conn, record_id, tenant_id, child_rows or [], now)
-            conn.commit()
-            row = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (record_id,)).fetchone()
-            assert row is not None
-            return self._row_to_record(row), True
+class SqliteBatch10Repository(FeatureRepository):
+    specs = _TABLE_SPECS
+    schema = BATCH10_SCHEMA_SQL
 
     def _insert_children(
         self,
         conn: sqlite3.Connection,
         record_id: str,
         tenant_id: str,
-        rows: list[dict[str, Any]],
+        rows: list[Any],
         now: str,
     ) -> None:
         if self.feature_id == "R02-F46":
@@ -406,82 +308,3 @@ class SqliteBatch10Repository:
                         now,
                     ),
                 )
-
-    def list_records(self, tenant_id: str, *, limit: int = 50, offset: int = 0) -> list[FeatureRecord]:
-        with db_conn() as conn:
-            init_batch10_tables(conn)
-            rows = conn.execute(
-                f"SELECT * FROM {self.table} WHERE tenant_id = ? AND deleted_at IS NULL "
-                f"ORDER BY updated_at DESC LIMIT ? OFFSET ?",
-                (tenant_id, limit, offset),
-            ).fetchall()
-            return [self._row_to_record(r) for r in rows]
-
-    def get(self, tenant_id: str, record_id: str) -> FeatureRecord:
-        with db_conn() as conn:
-            init_batch10_tables(conn)
-            row = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (record_id,)).fetchone()
-            if row is None or row["deleted_at"] is not None:
-                raise RecordNotFoundError(f"Record {record_id} not found")
-            if str(row["tenant_id"]) != tenant_id:
-                raise CrossTenantAccessError("Cross-tenant access denied")
-            return self._row_to_record(row)
-
-    def update(
-        self,
-        *,
-        tenant_id: str,
-        record_id: str,
-        expected_version: int,
-        status: str,
-        payload: dict[str, Any],
-        audit_checksum: str,
-        latency_ms: float,
-    ) -> FeatureRecord:
-        now = _utc_now()
-        with db_conn() as conn:
-            init_batch10_tables(conn)
-            row = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (record_id,)).fetchone()
-            if row is None or row["deleted_at"] is not None:
-                raise RecordNotFoundError(f"Record {record_id} not found")
-            if str(row["tenant_id"]) != tenant_id:
-                raise CrossTenantAccessError("Cross-tenant access denied")
-            cur_version = int(row["version"])
-            if cur_version != expected_version:
-                raise OptimisticLockError(f"Version conflict: expected {expected_version}, current is {cur_version}")
-            conn.execute(
-                f"UPDATE {self.table} SET status = ?, payload_json = ?, audit_checksum = ?, "
-                f"version = version + 1, latency_ms = ?, updated_at = ? "
-                f"WHERE id = ? AND tenant_id = ? AND version = ?",
-                (
-                    status,
-                    json.dumps(payload, sort_keys=True),
-                    audit_checksum,
-                    round(latency_ms, 3),
-                    now,
-                    record_id,
-                    tenant_id,
-                    expected_version,
-                ),
-            )
-            conn.commit()
-            updated = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (record_id,)).fetchone()
-            assert updated is not None
-            return self._row_to_record(updated)
-
-    def soft_delete(self, tenant_id: str, record_id: str) -> FeatureRecord:
-        now = _utc_now()
-        with db_conn() as conn:
-            init_batch10_tables(conn)
-            row = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (record_id,)).fetchone()
-            if row is None or row["deleted_at"] is not None:
-                raise RecordNotFoundError(f"Record {record_id} not found")
-            if str(row["tenant_id"]) != tenant_id:
-                raise CrossTenantAccessError("Cross-tenant access denied")
-            conn.execute(f"DELETE FROM {self.child_table} WHERE record_id = ? AND tenant_id = ?", (record_id, tenant_id))
-            conn.execute(
-                f"UPDATE {self.table} SET deleted_at = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
-                (now, now, record_id, tenant_id),
-            )
-            conn.commit()
-            return self._row_to_record(row)

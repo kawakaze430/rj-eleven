@@ -8,7 +8,7 @@ import hashlib
 import hmac
 import json
 import re
-from typing import Any
+from urllib.parse import urlsplit
 
 from core.prod_auth_guard import get_validated_signing_secret
 from services.prod_batch1_domain import (
@@ -50,7 +50,9 @@ _COMPLIANCE_PROFILES: dict[str, str] = {
     "US-CA": "ccpa-cpra",
     "GB": "uk-gdpr",
 }
-_FORBIDDEN_CAPABILITIES = frozenset({"*", "host.fs.write", "host.shell.exec", "net.raw"})
+_FORBIDDEN_CAPABILITIES = frozenset(
+    {"*", "host.fs.write", "host.shell.exec", "net.raw"}
+)
 
 
 def verify_airgapped_helm_bundle(
@@ -68,20 +70,42 @@ def verify_airgapped_helm_bundle(
         ref = img["image_ref"].strip()
         digest = img["digest_sha256"].strip().lower()
         if ":latest" in ref:
-            raise ValueError(f"Mutable :latest tag forbidden in sovereign bundle: {ref}")
+            raise ValueError(
+                f"Mutable :latest tag forbidden in sovereign bundle: {ref}"
+            )
         if not _DIGEST_RE.match(digest):
             raise ValueError(f"Image digest must be sha256:<64hex>: {digest}")
-        if air_gapped and (ref.startswith("docker.io/") or ref.startswith("ghcr.io/")):
-            raise ValueError(f"External public registry forbidden in air-gapped mode: {ref}")
+        registry, _, image = ref.partition("/")
+        if (
+            not re.fullmatch(r"[a-zA-Z0-9.-]+(?::[0-9]+)?", registry)
+            or not re.fullmatch(r"[a-z0-9_./-]+(?::[a-zA-Z0-9_.-]+)?", image)
+            or any(part in {"", ".", ".."} for part in image.split("/"))
+        ):
+            raise ValueError("Expected an explicit registry and repository name")
+        host = (urlsplit("//" + registry).hostname or "").rstrip(".")
+        if air_gapped and (
+            ("." not in host and ":" not in registry and host != "localhost")
+            or host in {"docker.io", "ghcr.io", "quay.io", "gcr.io"}
+            or host.endswith((".docker.io", ".ghcr.io", ".gcr.io"))
+        ):
+            raise ValueError(
+                f"External public registry forbidden in air-gapped mode: {ref}"
+            )
         normalized.append({"image_ref": ref, "digest_sha256": digest})
     normalized.sort(key=lambda x: x["image_ref"])
-    sbom_sha = canonical_sha256({"release_tag": release_tag, "air_gapped": air_gapped, "images": normalized})
+    sbom_sha = canonical_sha256(
+        {"release_tag": release_tag, "air_gapped": air_gapped, "images": normalized}
+    )
     msg = f"sovereign:v1:{tenant_id}:{release_tag}:{sbom_sha}".encode("utf-8")
-    attestation = hmac.new(get_validated_signing_secret(), msg, hashlib.sha256).hexdigest()
+    attestation = hmac.new(
+        get_validated_signing_secret(), msg, hashlib.sha256
+    ).hexdigest()
     return sbom_sha, attestation, normalized
 
 
-def verify_release_attestation(tenant_id: str, release_tag: str, sbom_sha: str, attestation: str) -> bool:
+def verify_release_attestation(
+    tenant_id: str, release_tag: str, sbom_sha: str, attestation: str
+) -> bool:
     """Constant-time verification of sovereign release HMAC-SHA256 attestation."""
     msg = f"sovereign:v1:{tenant_id}:{release_tag}:{sbom_sha}".encode("utf-8")
     expected = hmac.new(get_validated_signing_secret(), msg, hashlib.sha256).hexdigest()
@@ -105,10 +129,19 @@ def validate_plugin_manifest(
             raise ValueError(f"Capability not granted by tenant policy: {cap}")
         granted.append(cap)
     policy_sha = canonical_sha256(
-        {"tenant_id": tenant_id, "plugin_id": plugin_id, "version": plugin_version, "granted": granted}
+        {
+            "tenant_id": tenant_id,
+            "plugin_id": plugin_id,
+            "version": plugin_version,
+            "granted": granted,
+        }
     )
-    msg = f"plugin-cap:v1:{tenant_id}:{plugin_id}:{plugin_version}:{policy_sha}".encode("utf-8")
-    token_hmac = hmac.new(get_validated_signing_secret(), msg, hashlib.sha256).hexdigest()
+    msg = f"plugin-cap:v1:{tenant_id}:{plugin_id}:{plugin_version}:{policy_sha}".encode(
+        "utf-8"
+    )
+    token_hmac = hmac.new(
+        get_validated_signing_secret(), msg, hashlib.sha256
+    ).hexdigest()
     return granted, token_hmac
 
 
@@ -171,13 +204,22 @@ def reconcile_pwa_mutation_queue(
             }
         )
     next_cursor = canonical_sha256(
-        {"tenant_id": tenant_id, "device_id": device_id, "prev": last_cursor, "applied": applied}
+        {
+            "tenant_id": tenant_id,
+            "device_id": device_id,
+            "prev": last_cursor,
+            "applied": applied,
+        }
     )
     push_digest: str | None = None
     if push_endpoint:
         ep_sha = hashlib.sha256(push_endpoint.encode("utf-8")).hexdigest()
-        msg = f"pwa-push:v1:{tenant_id}:{device_id}:{ep_sha}:{next_cursor}".encode("utf-8")
-        push_digest = hmac.new(get_validated_signing_secret(), msg, hashlib.sha256).hexdigest()
+        msg = f"pwa-push:v1:{tenant_id}:{device_id}:{ep_sha}:{next_cursor}".encode(
+            "utf-8"
+        )
+        push_digest = hmac.new(
+            get_validated_signing_secret(), msg, hashlib.sha256
+        ).hexdigest()
     return applied, next_cursor, push_digest
 
 
@@ -192,7 +234,9 @@ def plan_bounded_agent_graph(
     if not unique_steps:
         raise ValueError("Agent plan must include at least one step")
     if len(unique_steps) > max_steps:
-        raise ValueError(f"Agent plan exceeds bounded step budget ({len(unique_steps)} > {max_steps})")
+        raise ValueError(
+            f"Agent plan exceeds bounded step budget ({len(unique_steps)} > {max_steps})"
+        )
     step_set = set(unique_steps)
     in_degree: dict[str, int] = {s: 0 for s in unique_steps}
     adj: dict[str, list[str]] = {s: [] for s in unique_steps}
@@ -214,5 +258,7 @@ def plan_bounded_agent_graph(
     if len(ordered) != len(unique_steps):
         raise ValueError("Cycle detected in agent plan graph")
     goal_sha = hashlib.sha256(goal.strip().encode("utf-8")).hexdigest()
-    plan_sha = canonical_sha256({"goal_sha256": goal_sha, "ordered_steps": ordered, "edges": edges})
+    plan_sha = canonical_sha256(
+        {"goal_sha256": goal_sha, "ordered_steps": ordered, "edges": edges}
+    )
     return ordered, goal_sha, plan_sha

@@ -1,22 +1,13 @@
-"""Layer 1 live SQLite repository classes for Batch 6 (R02-F26..R02-F30)."""
+"""SQLite feature records and child mappings for R02 batch 6."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-import json
-import secrets
 import sqlite3
+from core.prod_records import FeatureRepository, initialize
+import secrets
 from typing import Any
-
-from core.db import db_conn
-from core.prod_auth_guard import init_prod_auth_tables
-from services.prod_batch1_repo import (
-    CrossTenantAccessError,
-    FeatureRecord,
-    IdempotencyConflictError,
-    OptimisticLockError,
-    RecordNotFoundError,
-)
+import json
+from core.prod_records import ReplayTupleAdapter
 
 BATCH6_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS rj_eleven_comms_delivery_log_f26 (
@@ -182,6 +173,11 @@ CREATE TABLE IF NOT EXISTS rj_eleven_ocr_boxes_f30 (
     created_at TEXT NOT NULL,
     FOREIGN KEY(record_id) REFERENCES rj_eleven_ocr_extraction_jobs_f30(id) ON DELETE CASCADE
 );
+CREATE INDEX IF NOT EXISTS idx_f26_replies_record ON rj_eleven_comms_reply_events_f26 (tenant_id, record_id);
+CREATE INDEX IF NOT EXISTS idx_f27_tuples_record ON rj_eleven_scim_rebac_tuples_f27 (tenant_id, record_id);
+CREATE INDEX IF NOT EXISTS idx_f28_edges_record ON rj_eleven_graph_edges_f28 (tenant_id, record_id);
+CREATE INDEX IF NOT EXISTS idx_f29_segs_record ON rj_eleven_vad_segments_f29 (tenant_id, record_id);
+CREATE INDEX IF NOT EXISTS idx_f30_boxes_record ON rj_eleven_ocr_boxes_f30 (tenant_id, record_id);
 """
 
 _TABLE_SPECS: dict[str, tuple[str, str, tuple[str, ...]]] = {
@@ -214,225 +210,107 @@ _TABLE_SPECS: dict[str, tuple[str, str, tuple[str, ...]]] = {
 
 
 def init_batch6_tables(conn: sqlite3.Connection | None = None) -> None:
-    if conn is not None:
-        init_prod_auth_tables(conn)
-        conn.executescript(BATCH6_SCHEMA_SQL)
-        conn.commit()
-        return
-    with db_conn() as c:
-        init_prod_auth_tables(c)
-        c.executescript(BATCH6_SCHEMA_SQL)
-        c.commit()
+    initialize(BATCH6_SCHEMA_SQL, conn)
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+class SqliteBatch6Repository(FeatureRepository):
+    specs = _TABLE_SPECS
+    schema = BATCH6_SCHEMA_SQL
+    result_type = ReplayTupleAdapter
 
+    def _prepare_insert(self, conn, tenant_id, payload, extras, rows, degraded):
+        super()._prepare_insert(conn, tenant_id, payload, extras, rows, degraded)
+        if self.feature_id == "R02-F27":
+            from services.prod_batch1_domain import canonical_sha256
 
-class SqliteBatch6Repository:
-    def __init__(self, feature_id: str) -> None:
-        if feature_id not in _TABLE_SPECS:
-            raise ValueError(f"Unsupported Batch 6 feature: {feature_id}")
-        self.feature_id = feature_id
-        self.table, self.child_table, self.extra_cols = _TABLE_SPECS[feature_id]
-
-    def _row_to_record(self, row: sqlite3.Row) -> FeatureRecord:
-        extras = {col: row[col] for col in self.extra_cols}
-        return FeatureRecord(
-            id=str(row["id"]),
-            tenant_id=str(row["tenant_id"]),
-            idempotency_key=str(row["idempotency_key"]),
-            request_hash=str(row["request_hash"]),
-            status=str(row["status"]),
-            payload=json.loads(str(row["payload_json"])),
-            audit_checksum=str(row["audit_checksum"]),
-            version=int(row["version"]),
-            degraded_fallback=bool(row["degraded_fallback"]),
-            latency_ms=float(row["latency_ms"]),
-            created_at=str(row["created_at"]),
-            updated_at=str(row["updated_at"]),
-            extras=extras,
-        )
-
-    def create(
-        self,
-        *,
-        record_id: str,
-        tenant_id: str,
-        idempotency_key: str,
-        request_hash: str,
-        status: str,
-        payload: dict[str, Any],
-        audit_checksum: str,
-        degraded_fallback: bool,
-        latency_ms: float,
-        extras: dict[str, Any],
-        child_rows: list[dict[str, Any]] | None = None,
-    ) -> tuple[FeatureRecord, bool]:
-        init_batch6_tables()
-        now = _utc_now()
-        with db_conn() as conn:
-            existing = conn.execute(
-                f"SELECT * FROM {self.table} WHERE tenant_id = ? AND idempotency_key = ?",
-                (tenant_id, idempotency_key),
+            latest = conn.execute(
+                "SELECT audit_chain_sha256 FROM rj_eleven_enterprise_scim_sync_f27 "
+                "WHERE tenant_id=? ORDER BY rowid DESC LIMIT 1",
+                (tenant_id,),
             ).fetchone()
-            if existing is not None:
-                if str(existing["request_hash"]) != request_hash:
-                    raise IdempotencyConflictError("Idempotency-Key reused with different request payload")
-                if existing["deleted_at"] is not None:
-                    raise IdempotencyConflictError("Idempotency-Key references a deleted record")
-                return self._row_to_record(existing), True
-
-            cols = [
-                "id",
-                "tenant_id",
-                "idempotency_key",
-                "request_hash",
-                "status",
-                "payload_json",
-                *self.extra_cols,
-                "audit_checksum",
-                "version",
-                "degraded_fallback",
-                "latency_ms",
-                "deleted_at",
-                "created_at",
-                "updated_at",
-            ]
-            vals = [
-                record_id,
-                tenant_id,
-                idempotency_key,
-                request_hash,
-                status,
-                json.dumps(payload, sort_keys=True, separators=(",", ":")),
-                *[extras[c] for c in self.extra_cols],
-                audit_checksum,
-                1,
-                int(degraded_fallback),
-                float(latency_ms),
-                None,
-                now,
-                now,
-            ]
-            placeholders = ", ".join("?" for _ in cols)
-            conn.execute(f"INSERT INTO {self.table} ({', '.join(cols)}) VALUES ({placeholders})", vals)
-            if child_rows:
-                self._insert_children(conn, record_id, tenant_id, now, child_rows)
-            conn.commit()
-            created = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (record_id,)).fetchone()
-            return self._row_to_record(created), False
+            digest = canonical_sha256(
+                {
+                    "prev": latest[0] if latest else "genesis",
+                    "tenant_id": tenant_id,
+                    "tuples": rows,
+                }
+            )
+            payload["audit_chain_sha256"] = extras["audit_chain_sha256"] = digest
 
     def _insert_children(
         self,
         conn: sqlite3.Connection,
         record_id: str,
         tenant_id: str,
+        rows: list[Any],
         now: str,
-        rows: list[dict[str, Any]],
     ) -> None:
         if self.feature_id == "R02-F26":
             for r in rows:
                 conn.execute(
-                    f"INSERT INTO {self.child_table} (reply_id, record_id, tenant_id, message_id, dkim_verified, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                    (f"rp_{secrets.token_hex(6)}", record_id, tenant_id, str(r["message_id"]), int(bool(r.get("dkim_verified", True))), now),
+                    "INSERT INTO rj_eleven_comms_reply_events_f26 (reply_id, record_id, tenant_id, message_id, dkim_verified, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        f"rp_{secrets.token_hex(6)}",
+                        record_id,
+                        tenant_id,
+                        str(r["message_id"]),
+                        int(bool(r.get("dkim_verified", True))),
+                        now,
+                    ),
                 )
         elif self.feature_id == "R02-F27":
             for r in rows:
                 conn.execute(
-                    f"INSERT INTO {self.child_table} (tuple_row_id, record_id, tenant_id, subject, relation, resource, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (f"tp_{secrets.token_hex(6)}", record_id, tenant_id, str(r["subject"]), str(r["relation"]), str(r["resource"]), now),
+                    "INSERT INTO rj_eleven_scim_rebac_tuples_f27 (tuple_row_id, record_id, tenant_id, subject, relation, resource, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        f"tp_{secrets.token_hex(6)}",
+                        record_id,
+                        tenant_id,
+                        str(r["subject"]),
+                        str(r["relation"]),
+                        str(r["resource"]),
+                        now,
+                    ),
                 )
         elif self.feature_id == "R02-F28":
             for r in rows:
                 conn.execute(
-                    f"INSERT INTO {self.child_table} (edge_row_id, record_id, tenant_id, source_entity, relation, target_entity, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (f"ge_{secrets.token_hex(6)}", record_id, tenant_id, str(r["source_entity"]), str(r["relation"]), str(r["target_entity"]), now),
+                    "INSERT INTO rj_eleven_graph_edges_f28 (edge_row_id, record_id, tenant_id, source_entity, relation, target_entity, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        f"ge_{secrets.token_hex(6)}",
+                        record_id,
+                        tenant_id,
+                        str(r["source_entity"]),
+                        str(r["relation"]),
+                        str(r["target_entity"]),
+                        now,
+                    ),
                 )
         elif self.feature_id == "R02-F29":
             for r in rows:
                 conn.execute(
-                    f"INSERT INTO {self.child_table} (seg_id, record_id, tenant_id, start_ms, end_ms, rms_energy, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (f"vs_{secrets.token_hex(6)}", record_id, tenant_id, int(r["start_ms"]), int(r["end_ms"]), float(r["rms_energy"]), now),
+                    "INSERT INTO rj_eleven_vad_segments_f29 (seg_id, record_id, tenant_id, start_ms, end_ms, rms_energy, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        f"vs_{secrets.token_hex(6)}",
+                        record_id,
+                        tenant_id,
+                        int(r["start_ms"]),
+                        int(r["end_ms"]),
+                        float(r["rms_energy"]),
+                        now,
+                    ),
                 )
         elif self.feature_id == "R02-F30":
             for r in rows:
                 conn.execute(
-                    f"INSERT INTO {self.child_table} (box_id, record_id, tenant_id, text_token, confidence, bbox_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (f"bx_{secrets.token_hex(6)}", record_id, tenant_id, str(r["text"]), float(r["confidence"]), json.dumps(r["bbox"]), now),
+                    "INSERT INTO rj_eleven_ocr_boxes_f30 (box_id, record_id, tenant_id, text_token, confidence, bbox_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        f"bx_{secrets.token_hex(6)}",
+                        record_id,
+                        tenant_id,
+                        str(r["text"]),
+                        float(r["confidence"]),
+                        json.dumps(r["bbox"]),
+                        now,
+                    ),
                 )
-
-    def get(self, *, record_id: str, tenant_id: str) -> FeatureRecord:
-        init_batch6_tables()
-        with db_conn() as conn:
-            row = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (record_id,)).fetchone()
-            if row is None or row["deleted_at"] is not None:
-                raise RecordNotFoundError(f"Record '{record_id}' not found")
-            if str(row["tenant_id"]) != tenant_id:
-                raise CrossTenantAccessError("Cross-tenant access denied")
-            return self._row_to_record(row)
-
-    def list_records(self, *, tenant_id: str, limit: int = 50) -> list[FeatureRecord]:
-        init_batch6_tables()
-        with db_conn() as conn:
-            rows = conn.execute(
-                f"SELECT * FROM {self.table} WHERE tenant_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT ?",
-                (tenant_id, limit),
-            ).fetchall()
-            return [self._row_to_record(r) for r in rows]
-
-    def update(
-        self,
-        *,
-        record_id: str,
-        tenant_id: str,
-        expected_version: int,
-        status: str,
-        payload: dict[str, Any],
-        audit_checksum: str,
-        latency_ms: float,
-        extra_updates: dict[str, Any] | None = None,
-    ) -> FeatureRecord:
-        init_batch6_tables()
-        now = _utc_now()
-        with db_conn() as conn:
-            row = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (record_id,)).fetchone()
-            if row is None or row["deleted_at"] is not None:
-                raise RecordNotFoundError(f"Record '{record_id}' not found")
-            if str(row["tenant_id"]) != tenant_id:
-                raise CrossTenantAccessError("Cross-tenant access denied")
-            if int(row["version"]) != expected_version:
-                raise OptimisticLockError(f"Version mismatch: expected {expected_version}, current {row['version']}")
-            set_clauses = ["status = ?", "payload_json = ?", "audit_checksum = ?", "latency_ms = ?", "version = version + 1", "updated_at = ?"]
-            params: list[Any] = [status, json.dumps(payload, sort_keys=True, separators=(",", ":")), audit_checksum, float(latency_ms), now]
-            if extra_updates:
-                for col, val in extra_updates.items():
-                    if col in self.extra_cols:
-                        set_clauses.append(f"{col} = ?")
-                        params.append(val)
-            params.extend([record_id, tenant_id, expected_version])
-            cur = conn.execute(
-                f"UPDATE {self.table} SET {', '.join(set_clauses)} WHERE id = ? AND tenant_id = ? AND version = ? AND deleted_at IS NULL",
-                params,
-            )
-            if cur.rowcount == 0:
-                raise OptimisticLockError("Concurrent modification detected")
-            conn.commit()
-            updated = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (record_id,)).fetchone()
-            return self._row_to_record(updated)
-
-    def soft_delete_cascade(self, *, record_id: str, tenant_id: str) -> None:
-        init_batch6_tables()
-        now = _utc_now()
-        with db_conn() as conn:
-            row = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (record_id,)).fetchone()
-            if row is None or row["deleted_at"] is not None:
-                raise RecordNotFoundError(f"Record '{record_id}' not found")
-            if str(row["tenant_id"]) != tenant_id:
-                raise CrossTenantAccessError("Cross-tenant access denied")
-            conn.execute(
-                f"UPDATE {self.table} SET deleted_at = ?, updated_at = ?, version = version + 1 WHERE id = ? AND tenant_id = ?",
-                (now, now, record_id, tenant_id),
-            )
-            conn.execute(f"DELETE FROM {self.child_table} WHERE record_id = ? AND tenant_id = ?", (record_id, tenant_id))
-            conn.commit()

@@ -8,7 +8,7 @@ import hmac
 import json
 import re
 from typing import Any
-import xml.etree.ElementTree as ET
+from defusedxml import ElementTree as ET
 
 from core.prod_auth_guard import get_validated_signing_secret
 
@@ -46,7 +46,9 @@ __all__ = [
     "verify_c2pa_manifest",
 ]
 
-_ALLOWED_SSML_TAGS = frozenset({"speak", "p", "s", "break", "emphasis", "prosody", "phoneme", "say-as", "sub"})
+_ALLOWED_SSML_TAGS = frozenset(
+    {"speak", "p", "s", "break", "emphasis", "prosody", "phoneme", "say-as", "sub"}
+)
 
 
 def validate_ssml_markup(ssml: str) -> list[str]:
@@ -67,7 +69,9 @@ def validate_ssml_markup(ssml: str) -> list[str]:
     return tags
 
 
-def rank_lexicon_rrf(entries: list[dict[str, str]], *, k: int = 60) -> list[dict[str, Any]]:
+def rank_lexicon_rrf(
+    entries: list[dict[str, str]], *, k: int = 60
+) -> list[dict[str, Any]]:
     """Compute Reciprocal Rank Fusion scores for pronunciation lexicon entries."""
     ranked: list[dict[str, Any]] = []
     for idx, item in enumerate(entries, start=1):
@@ -96,9 +100,13 @@ def verify_c2pa_manifest(manifest: dict[str, Any], signature: str) -> bool:
     return hmac.compare_digest(expected, signature)
 
 
-def compute_zed_token(tenant_id: str, tuples: list[dict[str, str]], version: int) -> str:
+def compute_zed_token(
+    tenant_id: str, tuples: list[dict[str, str]], version: int
+) -> str:
     """Compute deterministic SHA-256 ZedToken consistency stamp for ReBAC tuples."""
-    digest = canonical_sha256({"tenant_id": tenant_id, "version": version, "tuples": tuples})
+    digest = canonical_sha256(
+        {"tenant_id": tenant_id, "version": version, "tuples": tuples}
+    )
     return f"zt_{digest[:24]}"
 
 
@@ -110,7 +118,11 @@ def evaluate_rebac_decision(
 ) -> str:
     """Fail-closed ReBAC relationship evaluation: ALLOW only on explicit tuple match."""
     for t in tuples:
-        if t.get("subject") == subject and t.get("relation") == relation and t.get("resource") == resource:
+        if (
+            t.get("subject") == subject
+            and t.get("relation") == relation
+            and t.get("resource") == resource
+        ):
             return "ALLOW"
     return "DENY"
 
@@ -134,9 +146,12 @@ def scan_and_redact_dlp(text: str) -> DlpScanResult:
     sanitized = text
     findings: list[dict[str, str]] = []
     for category, pattern in _DLP_PATTERNS:
+
         def _repl(match: re.Match[str], cat: str = category) -> str:
             digest = hashlib.sha256(match.group(0).encode("utf-8")).hexdigest()
-            findings.append({"category": cat, "redacted_sha256": digest, "action": "REDACTED"})
+            findings.append(
+                {"category": cat, "redacted_sha256": digest, "action": "REDACTED"}
+            )
             return f"[REDACTED:{cat.upper()}:{digest[:8]}]"
 
         sanitized = pattern.sub(_repl, sanitized)
@@ -153,7 +168,8 @@ def select_pareto_model(
     eligible = [
         c
         for c in candidates
-        if float(c["cost_usd"]) <= max_cost_usd and float(c["latency_ms"]) <= max_latency_ms
+        if float(c["cost_usd"]) <= max_cost_usd
+        and float(c["latency_ms"]) <= max_latency_ms
     ]
     pool = eligible if eligible else candidates
     scored = sorted(

@@ -70,9 +70,13 @@ def plan_iso_duration_dubbing(
             raise ValueError(f"Segment {idx} durations must be positive")
         drift_pct = round(abs(dubbed_ms - source_ms) / source_ms * 100.0, 3)
         if drift_pct > 8.0:
-            raise ValueError(f"Segment {idx} duration drift {drift_pct}% exceeds +/-8% lip-sync budget")
+            raise ValueError(
+                f"Segment {idx} duration drift {drift_pct}% exceeds +/-8% lip-sync budget"
+            )
         if wer_pct >= 3.5:
-            raise ValueError(f"Segment {idx} back-ASR WER {wer_pct}% exceeds 3.5% threshold")
+            raise ValueError(
+                f"Segment {idx} back-ASR WER {wer_pct}% exceeds 3.5% threshold"
+            )
         max_drift_pct = max(max_drift_pct, drift_pct)
         evaluated.append(
             {
@@ -122,9 +126,13 @@ def run_speech_restoration_pipeline(
         pesq_gain += delta
         stage_rows.append({"stage_name": st, "pesq_delta": delta})
     if input_snr_db <= 15.0 and pesq_gain < 0.8:
-        raise ValueError("Noisy clips (<=15 dB SNR) require restoration stages yielding >= +0.8 PESQ delta")
+        raise ValueError(
+            "Noisy clips (<=15 dB SNR) require restoration stages yielding >= +0.8 PESQ delta"
+        )
     snr_gain_db = round(len(stage_rows) * 4.5, 2)
-    clean_sha = hashlib.sha256(raw + f"|48000|{','.join(stages)}".encode("utf-8")).hexdigest()
+    clean_sha = hashlib.sha256(
+        raw + f"|48000|{','.join(stages)}".encode("utf-8")
+    ).hexdigest()
     return snr_gain_db, stage_rows, clean_sha
 
 
@@ -139,16 +147,44 @@ def evaluate_broadcast_mastering_qc(
     """Enforce ACX/Audible or EBU R128 loudness & Whisper WER QC gate."""
     if standard == "ACX":
         checks = [
-            {"metric_name": "rms_db", "measured_val": rms_db, "passed": -23.0 <= rms_db <= -18.0},
-            {"metric_name": "peak_db", "measured_val": peak_db, "passed": peak_db <= -3.0},
-            {"metric_name": "noise_floor_db", "measured_val": noise_floor_db, "passed": noise_floor_db <= -60.0},
-            {"metric_name": "whisper_wer_pct", "measured_val": whisper_wer_pct, "passed": whisper_wer_pct < 2.5},
+            {
+                "metric_name": "rms_db",
+                "measured_val": rms_db,
+                "passed": -23.0 <= rms_db <= -18.0,
+            },
+            {
+                "metric_name": "peak_db",
+                "measured_val": peak_db,
+                "passed": peak_db <= -3.0,
+            },
+            {
+                "metric_name": "noise_floor_db",
+                "measured_val": noise_floor_db,
+                "passed": noise_floor_db <= -60.0,
+            },
+            {
+                "metric_name": "whisper_wer_pct",
+                "measured_val": whisper_wer_pct,
+                "passed": whisper_wer_pct < 2.5,
+            },
         ]
     elif standard == "EBU_R128":
         checks = [
-            {"metric_name": "lufs", "measured_val": lufs, "passed": -24.0 <= lufs <= -15.0},
-            {"metric_name": "peak_db", "measured_val": peak_db, "passed": peak_db <= -1.0},
-            {"metric_name": "whisper_wer_pct", "measured_val": whisper_wer_pct, "passed": whisper_wer_pct < 2.5},
+            {
+                "metric_name": "lufs",
+                "measured_val": lufs,
+                "passed": -24.0 <= lufs <= -15.0,
+            },
+            {
+                "metric_name": "peak_db",
+                "measured_val": peak_db,
+                "passed": peak_db <= -1.0,
+            },
+            {
+                "metric_name": "whisper_wer_pct",
+                "measured_val": whisper_wer_pct,
+                "passed": whisper_wer_pct < 2.5,
+            },
         ]
     else:
         raise ValueError("standard must be 'ACX' or 'EBU_R128'")
@@ -170,7 +206,9 @@ def compose_royalty_free_bgm(
 ) -> tuple[str, list[dict[str, Any]], str]:
     """Compose commercially safe MIT/Apache-2.0 48kHz stereo BGM with sidechain ducking."""
     if model_id not in _APPROVED_BGM_MODELS:
-        raise ValueError(f"Model {model_id} blocked by commercial license firewall; approved: {sorted(_APPROVED_BGM_MODELS)}")
+        raise ValueError(
+            f"Model {model_id} blocked by commercial license firewall; approved: {sorted(_APPROVED_BGM_MODELS)}"
+        )
     if not prompt.strip():
         raise ValueError("Composition prompt cannot be empty")
     if duration_sec < 5 or duration_sec > 300:
@@ -179,7 +217,10 @@ def compose_royalty_free_bgm(
         raise ValueError("bpm must be within [40, 220]")
     model_license = _APPROVED_BGM_MODELS[model_id]
     stems = [
-        {"stem_role": "music_bed_stereo_48k", "ducking_db": round(sidechain_ducking_db, 2)},
+        {
+            "stem_role": "music_bed_stereo_48k",
+            "ducking_db": round(sidechain_ducking_db, 2),
+        },
         {"stem_role": "sonic_logo_sting", "ducking_db": 0.0},
     ]
     track_sha = canonical_sha256(
@@ -206,7 +247,9 @@ def emit_telephony_codec_frames(
     if not payload_text.strip():
         raise ValueError("payload_text cannot be empty")
     sample_rate_hz, overhead_ms, base_stoi = _TELEPHONY_PROFILES[codec]
-    stoi_score = round(min(0.99, base_stoi + (0.02 if pre_emphasis_enabled else 0.0)), 3)
+    stoi_score = round(
+        min(0.99, base_stoi + (0.02 if pre_emphasis_enabled else 0.0)), 3
+    )
     frames = [
         {
             "codec": codec,
@@ -219,7 +262,9 @@ def emit_telephony_codec_frames(
             "codec": codec,
             "sample_rate_hz": sample_rate_hz,
             "pre_emphasis_enabled": pre_emphasis_enabled,
-            "text_sha256": hashlib.sha256(payload_text.strip().encode("utf-8")).hexdigest(),
+            "text_sha256": hashlib.sha256(
+                payload_text.strip().encode("utf-8")
+            ).hexdigest(),
         }
     )
     return sample_rate_hz, frames, frame_sha

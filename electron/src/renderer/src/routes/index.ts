@@ -67,6 +67,7 @@ const SavedVoicesPage = lazyRouteComponent(
 );
 
 export const PAGES = [
+  ProdStudioPage,
   HomePage,
   ClonePage,
   DubPage,

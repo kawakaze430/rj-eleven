@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import secrets
+
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
@@ -31,7 +33,7 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setattr(core_config, "DB_PATH", str(db_file))
     monkeypatch.setattr(core_db, "DB_PATH", str(db_file))
     core_db._WAL_INITIALIZED_PATHS.clear()
-    monkeypatch.setenv(ENV_SIGNING_SECRET_VAR, "test-signing-secret-with-at-least-32-bytes-len")
+    monkeypatch.setenv(ENV_SIGNING_SECRET_VAR, secrets.token_urlsafe(48))
     return db_file
 
 
@@ -57,7 +59,10 @@ def _build_test_app() -> FastAPI:
         return JSONResponse(content={"ok": True}, headers=NO_STORE_HEADERS)
 
     @app.get("/tenants/{tenant_id}/resource")
-    def tenant_resource(tenant_id: str, principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+    def tenant_resource(
+        tenant_id: str,
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+    ):
         enforce_tenant_access(principal, tenant_id)
         return JSONResponse(content={"tenant_id": tenant_id}, headers=NO_STORE_HEADERS)
 
@@ -84,7 +89,7 @@ def test_rejects_missing_or_spoofed_only_headers_with_401_no_store(isolated_env)
     assert r2.headers.get("cache-control") == "no-store"
 
 
-def test_api_key_sha256_lookup_and_role_enforcement(isolated_env):
+def test_api_key_lookup_and_role_enforcement(isolated_env):
     _, member_key = provision_api_key("tenant-alpha", "user-1", ["member"])
     _, empty_role_key = provision_api_key("tenant-alpha", "user-empty", [])
     client = TestClient(_build_test_app())
@@ -138,12 +143,15 @@ def test_bearer_and_session_cookie_verified_against_db_membership(isolated_env):
     r_bearer = client.get("/admin-only", headers={"Authorization": f"Bearer {token}"})
     assert r_bearer.status_code == 200
 
-    r_cookie = client.get("/admin-only", cookies={"rj_session": token})
+    client.cookies.set("rj_session", token)
+    r_cookie = client.get("/admin-only")
     assert r_cookie.status_code == 200
 
     # Tampered signature rejected
     tampered = token[:-4] + "AAAA"
-    r_tampered = client.get("/admin-only", headers={"Authorization": f"Bearer {tampered}"})
+    r_tampered = client.get(
+        "/admin-only", headers={"Authorization": f"Bearer {tampered}"}
+    )
     assert r_tampered.status_code == 401
 
     # Deactivated membership rejected immediately
@@ -152,7 +160,9 @@ def test_bearer_and_session_cookie_verified_against_db_membership(isolated_env):
     assert r_inactive.status_code == 401
 
 
-def test_aes256_key_derivation_fails_closed_without_env_secret(isolated_env, monkeypatch):
+def test_aes256_key_derivation_fails_closed_without_env_secret(
+    isolated_env, monkeypatch
+):
     key = derive_aes256_key("voice-cloning")
     assert len(key) == 32
     monkeypatch.delenv(ENV_SIGNING_SECRET_VAR, raising=False)

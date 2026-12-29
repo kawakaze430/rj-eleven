@@ -50,7 +50,9 @@ def issue_sdk_grant_digest(tenant_id: str, contract_version: str, scope: str) ->
     return hmac.new(secret, msg, hashlib.sha256).hexdigest()
 
 
-def compute_partition_bucket(tenant_id: str, window_key: str, *, num_buckets: int = 64) -> tuple[int, str]:
+def compute_partition_bucket(
+    tenant_id: str, window_key: str, *, num_buckets: int = 64
+) -> tuple[int, str]:
     """Deterministic SHA-256 tenant-hash + time-range partition key assignment."""
     if num_buckets < 1:
         raise ValueError("num_buckets must be >= 1")
@@ -62,10 +64,14 @@ def compute_partition_bucket(tenant_id: str, window_key: str, *, num_buckets: in
 def _derive_tenant_aes_key(tenant_id: str) -> bytes:
     """Derive 256-bit tenant-scoped AESGCM key via HMAC-SHA256 from validated env secret."""
     secret = get_validated_signing_secret()
-    return hmac.new(secret, f"e2ee:aes256gcm:v1:{tenant_id}".encode("utf-8"), hashlib.sha256).digest()
+    return hmac.new(
+        secret, f"e2ee:aes256gcm:v1:{tenant_id}".encode("utf-8"), hashlib.sha256
+    ).digest()
 
 
-def encrypt_vault_aesgcm(tenant_id: str, record_id: str, plaintext: str) -> dict[str, str]:
+def encrypt_vault_aesgcm(
+    tenant_id: str, record_id: str, plaintext: str
+) -> dict[str, str]:
     """Encrypt secret payload with AES-256-GCM and AAD bound to tenant_id:record_id."""
     key = _derive_tenant_aes_key(tenant_id)
     nonce = os.urandom(12)
@@ -79,7 +85,9 @@ def encrypt_vault_aesgcm(tenant_id: str, record_id: str, plaintext: str) -> dict
     }
 
 
-def decrypt_vault_aesgcm(tenant_id: str, record_id: str, ciphertext_b64: str, nonce_b64: str) -> str:
+def decrypt_vault_aesgcm(
+    tenant_id: str, record_id: str, ciphertext_b64: str, nonce_b64: str
+) -> str:
     """Decrypt AES-256-GCM vault payload verifying AAD bound to tenant_id:record_id."""
     key = _derive_tenant_aes_key(tenant_id)
     nonce = base64.b64decode(nonce_b64.encode("ascii"))
@@ -97,12 +105,16 @@ _ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
 }
 
 
-def compute_onboarding_pct(steps: list[dict[str, Any]], current_status: str, next_status: str | None = None) -> int:
+def compute_onboarding_pct(
+    steps: list[dict[str, Any]], current_status: str, next_status: str | None = None
+) -> int:
     """Validate optional progressive disclosure transition and return completion percentage."""
     if next_status is not None and next_status != current_status:
         allowed = _ALLOWED_TRANSITIONS.get(current_status, frozenset())
         if next_status not in allowed:
-            raise ValueError(f"Invalid onboarding transition: {current_status} -> {next_status}")
+            raise ValueError(
+                f"Invalid onboarding transition: {current_status} -> {next_status}"
+            )
     if not steps:
         return 0
     done = sum(1 for s in steps if bool(s.get("completed", False)))
@@ -124,7 +136,9 @@ _UNIT_PRICE_CENTS: dict[str, int] = {
 }
 
 
-def compute_billing_overage_cents(plan_tier: str, billable_units: int) -> tuple[int, int]:
+def compute_billing_overage_cents(
+    plan_tier: str, billable_units: int
+) -> tuple[int, int]:
     """Integer-exact overage calculation returning (overage_units, overage_cents)."""
     tier = plan_tier.lower()
     if tier not in _INCLUDED_UNITS:
@@ -135,7 +149,9 @@ def compute_billing_overage_cents(plan_tier: str, billable_units: int) -> tuple[
     return overage_units, overage_cents
 
 
-def verify_stripe_hmac_sig(payload_bytes: bytes, timestamp: str, signature_hex: str) -> bool:
+def verify_stripe_hmac_sig(
+    payload_bytes: bytes, timestamp: str, signature_hex: str
+) -> bool:
     """Verify HMAC-SHA256 webhook signature using constant-time digest comparison."""
     secret = get_validated_signing_secret()
     signed = f"{timestamp}.".encode("utf-8") + payload_bytes

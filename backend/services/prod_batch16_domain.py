@@ -44,7 +44,9 @@ _ALLOWED_MCP_TOOLS = frozenset(
         "validate_audio_qc",
     }
 )
-_ALLOWED_KEYS = frozenset({"C", "D", "E", "F", "G", "A", "B", "Am", "Dm", "Em", "Fm", "Gm"})
+_ALLOWED_KEYS = frozenset(
+    {"C", "D", "E", "F", "G", "A", "B", "Am", "Dm", "Em", "Fm", "Gm"}
+)
 _STRATEGY_TIERS: dict[str, dict[str, Any]] = {
     "low_cost_cpu_8gb": {
         "models": ["kokoro-82m", "mossformer2", "ace-step-1.5-2b"],
@@ -52,17 +54,32 @@ _STRATEGY_TIERS: dict[str, dict[str, Any]] = {
         "gross_margin_pct": 96.0,
     },
     "balanced_24gb": {
-        "models": ["kokoro-82m", "qwen3-tts-1.7b", "mossformer2", "htdemucs", "ace-step-1.5-2b"],
+        "models": [
+            "kokoro-82m",
+            "qwen3-tts-1.7b",
+            "mossformer2",
+            "htdemucs",
+            "ace-step-1.5-2b",
+        ],
         "cost_per_min_usd": 0.0035,
         "gross_margin_pct": 93.0,
     },
     "max_quality_48gb": {
-        "models": ["qwen3-tts-1.7b", "orpheus-3b", "dia-1.6b", "mossformer2", "htdemucs", "ace-step-1.5-4b"],
+        "models": [
+            "qwen3-tts-1.7b",
+            "orpheus-3b",
+            "dia-1.6b",
+            "mossformer2",
+            "htdemucs",
+            "ace-step-1.5-4b",
+        ],
         "cost_per_min_usd": 0.0072,
         "gross_margin_pct": 89.5,
     },
 }
-_BLOCKED_STRATEGY_MODELS = frozenset({"xtts-v2", "f5-tts", "chattts", "fish-s2-pro", "tangoflux", "piper-gpl"})
+_BLOCKED_STRATEGY_MODELS = frozenset(
+    {"xtts-v2", "f5-tts", "chattts", "fish-s2-pro", "tangoflux", "piper-gpl"}
+)
 
 
 def plan_cross_lingual_accent_dub(
@@ -113,8 +130,13 @@ def execute_voicestudio_mcp_call(
         raise ValueError(f"Unsupported MCP tool: {tool_name}")
     if not r22_scope.startswith("r22:"):
         raise ValueError("r22_scope must be a valid R22 tuple prefix (r22:...)")
-    if tool_name in {"synthesize_speech", "dub_media_track"} and not consent_token_verified:
-        raise ValueError("Hard-blocked: unconsented voice synthesis/dubbing rejected by voicestudio-mcp")
+    if (
+        tool_name in {"synthesize_speech", "dub_media_track"}
+        and not consent_token_verified
+    ):
+        raise ValueError(
+            "Hard-blocked: unconsented voice synthesis/dubbing rejected by voicestudio-mcp"
+        )
     if requested_chars < 1 or requested_chars > char_budget_limit:
         raise ValueError("requested_chars exceeds MCP token char_budget_limit")
     invocations = [
@@ -125,7 +147,9 @@ def execute_voicestudio_mcp_call(
             "consent_verified": consent_token_verified,
         }
     ]
-    mcp_sha = canonical_sha256({"invocations": invocations, "char_budget_limit": char_budget_limit})
+    mcp_sha = canonical_sha256(
+        {"invocations": invocations, "char_budget_limit": char_budget_limit}
+    )
     return invocations, mcp_sha
 
 
@@ -148,12 +172,27 @@ def plan_singing_vocal_harmony(
     if adherence_score < 0.90 or adherence_score > 1.0:
         raise ValueError("Tempo/key adherence_score must be >= 0.90")
     stems = [
-        {"stem_role": "lead_vocal", "bpm": bpm, "musical_key": musical_key, "adherence_score": round(adherence_score, 4)},
-        {"stem_role": "instrumental_bgm", "bpm": bpm, "musical_key": musical_key, "adherence_score": round(adherence_score, 4)},
+        {
+            "stem_role": "lead_vocal",
+            "bpm": bpm,
+            "musical_key": musical_key,
+            "adherence_score": round(adherence_score, 4),
+        },
+        {
+            "stem_role": "instrumental_bgm",
+            "bpm": bpm,
+            "musical_key": musical_key,
+            "adherence_score": round(adherence_score, 4),
+        },
     ]
     for h in range(1, harmony_voices):
         stems.append(
-            {"stem_role": f"harmony_{h}", "bpm": bpm, "musical_key": musical_key, "adherence_score": round(adherence_score, 4)}
+            {
+                "stem_role": f"harmony_{h}",
+                "bpm": bpm,
+                "musical_key": musical_key,
+                "adherence_score": round(adherence_score, 4),
+            }
         )
     sing_sha = canonical_sha256({"lyrics_len": len(lyrics.strip()), "stems": stems})
     return stems, sing_sha
@@ -171,12 +210,32 @@ def evaluate_model_strategy(
         raise ValueError("commercial_price_per_min must be within [0.02, 1.0]")
     for raw in requested_models:
         if raw.strip().lower() in _BLOCKED_STRATEGY_MODELS:
-            raise ValueError(f"Restricted non-commercial weight blocked in strategy: {raw}")
+            raise ValueError(
+                f"Restricted non-commercial weight blocked in strategy: {raw}"
+            )
     spec = _STRATEGY_TIERS[tier_name]
     cost = float(spec["cost_per_min_usd"])
-    margin = round(((commercial_price_per_min - cost) / commercial_price_per_min) * 100.0, 2)
-    models = [{"model_name": m, "license": "MIT" if m.startswith(("ace-step", "htdemucs")) else "Apache-2.0", "tier": tier_name} for m in spec["models"]]
-    strat_sha = canonical_sha256({"tier_name": tier_name, "cost_per_min_usd": cost, "margin_pct": margin, "models": models})
+    margin = round(
+        ((commercial_price_per_min - cost) / commercial_price_per_min) * 100.0, 2
+    )
+    models = [
+        {
+            "model_name": m,
+            "license": "MIT"
+            if m.startswith(("ace-step", "htdemucs"))
+            else "Apache-2.0",
+            "tier": tier_name,
+        }
+        for m in spec["models"]
+    ]
+    strat_sha = canonical_sha256(
+        {
+            "tier_name": tier_name,
+            "cost_per_min_usd": cost,
+            "margin_pct": margin,
+            "models": models,
+        }
+    )
     return cost, margin, models, strat_sha
 
 
@@ -192,7 +251,9 @@ def plan_autonomous_nl_execution(
     if not nl_goal.strip():
         raise ValueError("nl_goal cannot be empty")
     if not hitl_consent_approved:
-        raise ValueError("HITL biometric consent gate must be approved before autonomous execution")
+        raise ValueError(
+            "HITL biometric consent gate must be approved before autonomous execution"
+        )
     if max_wer_retries < 0 or max_wer_retries > 3:
         raise ValueError("max_wer_retries must be within [0, 3]")
     if cost_cap_usd <= 0.0 or cost_cap_usd > 500.0:
@@ -226,7 +287,9 @@ def plan_autonomous_nl_execution(
                 queue.append(nxt)
 
     if len(topo_order) != len(step_ids):
-        raise ValueError("Workflow DAG contains a dependency cycle (rejected by Kahn topological sort)")
+        raise ValueError(
+            "Workflow DAG contains a dependency cycle (rejected by Kahn topological sort)"
+        )
 
     step_map = {str(s["step_id"]).strip(): s for s in steps}
     ordered_rows: list[dict[str, Any]] = []

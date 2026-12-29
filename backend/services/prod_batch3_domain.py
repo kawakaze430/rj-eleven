@@ -66,7 +66,9 @@ def sample_telemetry_spans(
         elif cost_anomaly:
             reason = "tail_cost_anomaly"
         else:
-            bucket_hex = hashlib.sha256(str(span.get("trace_id", "")).encode("utf-8")).hexdigest()[:8]
+            bucket_hex = hashlib.sha256(
+                str(span.get("trace_id", "")).encode("utf-8")
+            ).hexdigest()[:8]
             bucket = int(bucket_hex, 16) / 0xFFFFFFFF
             if bucket < head_sample_rate:
                 reason = "head_sampled"
@@ -83,7 +85,9 @@ def compute_capability_token(tenant_id: str, tool_name: str, scope: str) -> str:
     return hmac.new(secret, msg, hashlib.sha256).hexdigest()
 
 
-def verify_capability_token(tenant_id: str, tool_name: str, scope: str, token: str) -> bool:
+def verify_capability_token(
+    tenant_id: str, tool_name: str, scope: str, token: str
+) -> bool:
     """Constant-time verification of MCP capability token."""
     expected = compute_capability_token(tenant_id, tool_name, scope)
     return hmac.compare_digest(expected, token)
@@ -179,11 +183,23 @@ def rank_hybrid_search_rrf(
                 "vector_score": round(vec_sim, 6),
             }
         )
-    lex_order = {d["doc_id"]: r for r, d in enumerate(sorted(scored, key=lambda x: x["lexical_score"], reverse=True), 1)}
-    vec_order = {d["doc_id"]: r for r, d in enumerate(sorted(scored, key=lambda x: x["vector_score"], reverse=True), 1)}
+    lex_order = {
+        d["doc_id"]: r
+        for r, d in enumerate(
+            sorted(scored, key=lambda x: x["lexical_score"], reverse=True), 1
+        )
+    }
+    vec_order = {
+        d["doc_id"]: r
+        for r, d in enumerate(
+            sorted(scored, key=lambda x: x["vector_score"], reverse=True), 1
+        )
+    }
     for item in scored:
         did = item["doc_id"]
-        item["rrf_score"] = round(1.0 / (k + lex_order[did]) + 1.0 / (k + vec_order[did]), 6)
+        item["rrf_score"] = round(
+            1.0 / (k + lex_order[did]) + 1.0 / (k + vec_order[did]), 6
+        )
     scored.sort(key=lambda x: x["rrf_score"], reverse=True)
     return scored
 
@@ -193,14 +209,28 @@ def detect_schema_drift(
     candidate_schema: dict[str, str],
 ) -> tuple[str, list[dict[str, str]]]:
     """Compare baseline and candidate contract schemas and emit deterministic SHA-256 digest + drift list."""
-    raw = json.dumps(candidate_schema, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    raw = json.dumps(candidate_schema, sort_keys=True, separators=(",", ":")).encode(
+        "utf-8"
+    )
     digest = hashlib.sha256(raw).hexdigest()
     findings: list[dict[str, str]] = []
     for key in sorted(set(baseline_schema) | set(candidate_schema)):
         if key not in candidate_schema:
-            findings.append({"field_path": key, "severity": "breaking", "detail": "Field removed from contract"})
+            findings.append(
+                {
+                    "field_path": key,
+                    "severity": "breaking",
+                    "detail": "Field removed from contract",
+                }
+            )
         elif key not in baseline_schema:
-            findings.append({"field_path": key, "severity": "info", "detail": "New field added to contract"})
+            findings.append(
+                {
+                    "field_path": key,
+                    "severity": "info",
+                    "detail": "New field added to contract",
+                }
+            )
         elif baseline_schema[key] != candidate_schema[key]:
             findings.append(
                 {
