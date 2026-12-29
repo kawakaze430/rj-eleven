@@ -109,3 +109,13 @@ The five canonical roles, each label string equal to its name. See `docs/agents/
 ### Domain docs
 
 Single-context: `docs/adr/` plus a root `CONTEXT.md` that is created lazily and does not exist yet — skip it when absent. See `docs/agents/domain.md`.
+
+
+## Production 4-Layer Engineering Standard & CI Verification Gate
+
+All production feature work on `kawakaze430/rj-eleven` must adhere to `docs/engineering/verification.md`:
+- **Layer 1 (Persistence):** Real SQLite tables + Alembic migrations + live `db_conn()` repositories (no volatile in-memory Map/dict adapters in production routes).
+- **Layer 2 (Domain & Crypto):** Standard cryptography only (SHA-256, HMAC-SHA256, AES-256-GCM, `hmac.compare_digest`), idempotency deduplication, optimistic locking (`409`), immutable usage ledgers, cascading deletes, server-measured latency, Kahn's DAG cycle check, CloudEvents 1.0, and SSE streaming.
+- **Layer 3 (Auth & Routes):** Centralized fail-closed `backend/core/prod_auth_guard.py` (never trust raw `x-tenant-id`/`x-actor-id`/`x-actor-roles`/`x-actor-permissions`), dedicated Pydantic-v2-validated FastAPI router per feature + exact roadmap slug alias.
+- **Layer 4 (UI & Tests):** Mounted interactive CRUD UI in `electron/src/renderer/src/routes/index.ts` (`/prod-studio`) + positive and negative regression tests verified with `scripts/ci/verify-pr-evidence.mjs --test-report`.
+- **Tracker Safety:** Always use `Part of #2` / `Part of #3` (never `Closes #` or `Fixes #` on master tracker issues).

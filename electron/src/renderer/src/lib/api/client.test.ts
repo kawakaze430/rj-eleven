@@ -180,6 +180,24 @@ describe("apiFetch", () => {
     expect(lastBackendContact()).toBeNull();
   });
 
+  it("keeps Studio API key rejections separate from host authorization", async () => {
+    vi.stubGlobal("__WEB_DEPLOYMENT__", true);
+    vi.stubGlobal("fetch", async () => new Response(
+      JSON.stringify({detail:{code:"UNAUTHENTICATED",message:"Invalid API key"}}),
+      {status:401}
+    ));
+    const listen = vi.fn();
+    window.addEventListener("ov:auth-required", listen);
+    try {
+      await expect(apiFetch("/api/v2/rj_eleven/catalog")).rejects.toMatchObject({status:401});
+      expect(listen).not.toHaveBeenCalled();
+      await expect(apiFetch("/profiles")).rejects.toMatchObject({status:401});
+      expect(listen).toHaveBeenCalledOnce();
+    } finally {
+      window.removeEventListener("ov:auth-required", listen);
+    }
+  });
+
   it("sends a web PIN lockout back to the PIN form with the wait", async () => {
     vi.stubGlobal("__WEB_DEPLOYMENT__", true);
     vi.stubGlobal(

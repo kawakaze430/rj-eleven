@@ -46,12 +46,18 @@ _DOCUMENTATION_PLACEHOLDER = (
 )
 
 
-def test_gitleaks_ignores_only_the_original_curl_example():
+_RETIRED_TEST_FIXTURE = (
+    "ec5688394221f49f869e254c5059080e042b8e79:tests/test_prod_auth_guard.py:generic-api-key:34"
+)
+
+
+def test_gitleaks_ignores_only_the_reviewed_historical_lines():
+    import hashlib
     import subprocess
 
     text = (ROOT / ".gitleaksignore").read_text(encoding="utf-8")
     entries = [line for line in text.splitlines() if line and not line.startswith("#")]
-    assert entries == [_DOCUMENTATION_PLACEHOLDER]
+    assert entries == [_DOCUMENTATION_PLACEHOLDER, _RETIRED_TEST_FIXTURE]
     commit, path, _rule, line = entries[0].split(":")
     shown = subprocess.run(
         ["git", "show", f"{commit}:{path}"], cwd=ROOT, capture_output=True, text=True,
@@ -67,3 +73,19 @@ def test_gitleaks_ignores_only_the_original_curl_example():
         command = lines[int(line) - 1:int(line) + 2]
         assert command[0].startswith("curl ")
         assert any("Authorization: Bearer YOUR_TOKEN" in row for row in command)
+
+    commit, path, _rule, line = entries[1].split(":")
+    shown = subprocess.run(
+        ["git", "show", f"{commit}:{path}"], cwd=ROOT, capture_output=True,
+    )
+    if shown.returncode:
+        assert subprocess.check_output(
+            ["git", "rev-parse", "--is-shallow-repository"], cwd=ROOT, text=True,
+        ).strip() == "true", shown.stderr
+    else:
+        # Pin the exact retired synthetic fixture without copying it back into source.
+        retired = shown.stdout.splitlines(keepends=True)[int(line) - 1]
+        assert hashlib.sha256(retired).hexdigest() == (
+            "d22017d95a3e203e6a7a75fb9724049f9b011d0ae12b8a760fad2251a69e7d61"
+        )
+        assert retired.rstrip() not in (ROOT / path).read_bytes()

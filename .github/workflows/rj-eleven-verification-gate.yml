@@ -1,0 +1,121 @@
+name: RJ Eleven Verification Gate
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rj-eleven-verification-gate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  policy:
+    name: RJ Eleven Policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ".nvmrc"
+
+      - name: Verify standalone checkout and commit identities
+        run: |
+          python3 scripts/verify_standalone.py
+          python3 scripts/check_commit_identities.py
+
+      - name: Run PR evidence validator unit tests
+        run: node --test scripts/ci/verify-pr-evidence.test.mjs
+
+      - name: Validate PR body and diff (non-draft PRs)
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          mkdir -p artifacts/ci
+          printf '%s\n' "$PR_BODY" > artifacts/ci/pr-body.md
+          git diff "${BASE_SHA}...${HEAD_SHA}" > artifacts/ci/pr.diff
+          node scripts/ci/verify-pr-evidence.mjs --pr-body artifacts/ci/pr-body.md --diff artifacts/ci/pr.diff
+
+  verification_gate:
+    name: RJ Eleven Verification Gate
+    needs: [policy]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Enforce policy job success
+        if: needs.policy.result != 'success'
+        run: |
+          echo "Policy job failed (result=${{ needs.policy.result }})"
+          exit 1
+
+      - name: Harden Runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ".nvmrc"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install locked CPU dependencies
+        run: uv sync --locked --no-group cuda --group cpu
+
+      - name: Run ruff lint check
+        run: uv run --no-sync ruff check backend scripts/ci tests/test_prod_*.py
+
+      - name: Run verification test suite with JSON report
+        env:
+          HF_HUB_OFFLINE: "1"
+          TRANSFORMERS_OFFLINE: "1"
+          PYTHONPATH: "backend:."
+        run: |
+          mkdir -p artifacts/ci
+          uv run --no-sync python scripts/ci/run_pytest_json.py \
+            --report artifacts/ci/pytest-report.json \
+            tests/test_prod_*.py tests/test_no_hardcoded_cjk.py
+
+      - name: Validate JSON test report via fail-closed gate
+        run: node scripts/ci/verify-pr-evidence.mjs --test-report artifacts/ci/pytest-report.json

@@ -10276,6 +10276,22 @@
     "summary": "Sfx Status"
    }
   },
+  "/api/v2/rj_eleven/catalog": {
+   "get": {
+    "operationId": "catalog_api_v2_rj_eleven_catalog_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Catalog"
+   }
+  },
   "/archetypes": {
    "get": {
     "description": "Filtered, paginated view over the archetype catalog.\n\n``q`` is a free-text substring match over the archetype name/instruct so a\nvoice picker can search the *entire* several-hundred-voice catalog by typing\n(the facet filters alone can't reach a specific voice by name). Content-free\nand local \u2014 it just narrows the in-memory catalog.",
