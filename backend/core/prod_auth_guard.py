@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Iterable
 
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from fastapi import HTTPException, Request
 
 from core.db import db_conn
@@ -105,10 +107,17 @@ def derive_aes256_key(purpose: str) -> bytes:
 
 
 def hash_api_key(raw_key: str) -> str:
-    """Index high-entropy API credentials with a purpose-separated server key."""
-    return hmac.digest(
-        get_validated_signing_secret(), b"api-key:v1:" + raw_key.encode(), "sha256"
-    ).hex()
+    """Derive a stable, domain-separated lookup key from a server-generated token."""
+    return (
+        HKDF(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=get_validated_signing_secret(),
+            info=b"rj-eleven:api-key:v1",
+        )
+        .derive(raw_key.encode("utf-8"))
+        .hex()
+    )
 
 
 def init_prod_auth_tables(conn: sqlite3.Connection) -> None:
@@ -120,8 +129,6 @@ def provision_api_key(
     tenant_id: str,
     actor_id: str,
     roles: Iterable[str],
-    *,
-    raw_key: str | None = None,
 ) -> tuple[str, str]:
     """Create a database-backed API key and return (key_id, raw_key)."""
     role_list = sorted({r.strip().lower() for r in roles if r.strip()})
@@ -132,11 +139,8 @@ def provision_api_key(
     ):
         raise ValueError("Invalid tenant, actor or roles")
     key_id = f"key_{secrets.token_hex(8)}"
-    if raw_key is not None and (len(raw_key) < 32 or raw_key.strip() != raw_key):
-        raise ValueError(
-            "API keys must have at least 32 characters and no surrounding whitespace"
-        )
-    plaintext = raw_key or f"rje_{secrets.token_urlsafe(32)}"
+    # API credentials always have 256 bits of entropy, never a caller-chosen password.
+    plaintext = f"rje_{secrets.token_urlsafe(32)}"
     digest = hash_api_key(plaintext)
     now = datetime.now(timezone.utc).isoformat()
     with db_conn() as conn:

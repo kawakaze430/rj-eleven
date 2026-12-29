@@ -38,7 +38,10 @@ from services.prod_batch5_domain import mint_embed_jwt, verify_embed_jwt
 from services.prod_batch6_domain import map_scim_groups_to_rebac
 from services.prod_batch7_domain import verify_airgapped_helm_bundle
 from services.prod_batch8_domain import validate_standalone_web_manifest
-from services.prod_batch9_domain import attest_biometric_voice_consent
+from services.prod_batch9_domain import (
+    attest_biometric_voice_consent,
+    verify_consent_receipt,
+)
 from services.prod_batch10_domain import plan_hybrid_edge_tts_job
 from services.prod_batch11_domain import emit_telephony_codec_frames
 from services.prod_batch12_domain import chunk_longform_with_continuity
@@ -457,3 +460,36 @@ def test_studio_catalog_through_main(isolated_db):
                 assert (
                     client.post(endpoint, headers=headers, json={}).status_code == 403
                 )
+
+
+def test_challenge_is_bound_to_speaker_and_replay_stable():
+    challenge = secrets.token_urlsafe(18)
+
+    def attest(speaker):
+        return attest_biometric_voice_consent(
+            "team", speaker, challenge, 0.9, rebac_tuple_granted=True
+        )
+
+    digest, signature = attest("speaker")
+    assert attest("speaker") == (digest, signature)
+    assert attest("other")[0] != digest
+    assert verify_consent_receipt("team", "speaker", digest, 0.9, signature)
+    assert not verify_consent_receipt("team", "other", digest, 0.9, signature)
+    assert not verify_consent_receipt("team", "speaker", digest, 0.95, signature)
+
+
+def test_issued_keys_are_unique_and_bound_to_the_service_secret(monkeypatch):
+    from core.prod_auth_guard import hash_api_key
+
+    key1, key2 = (provision_api_key("team", "operator", ["admin"])[1] for _ in range(2))
+    assert key1 != key2 and len(key1) >= 43
+    digest = hash_api_key(key1)
+    with db.db_conn() as conn:
+        assert conn.execute(
+            "SELECT 1 FROM prod_api_keys WHERE key_hash=?", (digest,)
+        ).fetchone()
+        assert not conn.execute(
+            "SELECT 1 FROM prod_api_keys WHERE key_hash=?", (key1,)
+        ).fetchone()
+    monkeypatch.setenv("RJ_ELEVEN_SIGNING_SECRET", secrets.token_hex(32))
+    assert hash_api_key(key1) != digest

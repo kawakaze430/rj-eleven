@@ -12,6 +12,18 @@ from core.prod_records import (
     RecordNotFoundError as RecordNotFoundError,
 )
 
+__all__ = [
+    "BATCH1_SCHEMA_SQL",
+    "CrossTenantAccessError",
+    "FeatureRecord",
+    "IdempotencyConflictError",
+    "OptimisticLockError",
+    "RecordNotFoundError",
+    "SqliteBatch1Repository",
+    "init_batch1_tables",
+]
+
+
 BATCH1_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS rj_eleven_core_f01_state_f01 (
     id TEXT PRIMARY KEY,

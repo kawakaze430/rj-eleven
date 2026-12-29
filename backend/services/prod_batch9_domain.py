@@ -210,12 +210,15 @@ def attest_biometric_voice_consent(
         )
     if len(challenge_passphrase.strip()) < 8:
         raise ValueError("Challenge passphrase must be at least 8 characters")
-    challenge_sha = hmac.digest(
+    # A challenge may be human chosen. Use an expensive derivation with a secret,
+    # per-speaker salt, stable for retransmissions of the same request.
+    salt = hmac.digest(
         get_validated_signing_secret(),
-        b"consent-challenge:v1:"
-        + canonical_sha256([tenant_id, speaker_id]).encode()
-        + challenge_passphrase.strip().encode(),
+        b"consent-challenge:v1:" + canonical_sha256([tenant_id, speaker_id]).encode(),
         "sha256",
+    )
+    challenge_sha = hashlib.pbkdf2_hmac(
+        "sha256", challenge_passphrase.strip().encode("utf-8"), salt, 600_000
     ).hex()
     msg = f"voice-consent:v1:{tenant_id}:{speaker_id}:{challenge_sha}:{embedding_similarity:.4f}".encode(
         "utf-8"

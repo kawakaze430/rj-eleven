@@ -30,6 +30,30 @@ from core.prod_state import (
 )
 
 
+__all__ = [
+    "CIRCUIT_FAILURE_THRESHOLD",
+    "CIRCUIT_WINDOW_SECONDS",
+    "ProsodyClockResult",
+    "RATE_BUCKET_CAPACITY",
+    "RATE_BUCKET_REFILL_PER_SEC",
+    "build_cloudevent",
+    "build_ses2_fallback_envelope",
+    "canonical_sha256",
+    "compute_audit_checksum",
+    "consume_rate_token",
+    "decrypt_aes256_gcm",
+    "encrypt_aes256_gcm",
+    "is_tenant_degraded",
+    "reconcile_prosody_clocks",
+    "record_tenant_pool_failure",
+    "reset_resilience_state",
+    "set_tenant_degraded",
+    "sign_webhook_payload",
+    "validate_dag_kahn",
+    "verify_webhook_signature",
+]
+
+
 def canonical_sha256(payload: Any) -> str:
     """Deterministic SHA-256 hex digest over canonical JSON."""
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
