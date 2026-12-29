@@ -64,6 +64,7 @@ GET /api/settings/storage
 GET /api/settings/storage/models-dir
 GET /api/settings/video-export
 GET /api/sfx/status
+GET /api/v2/rj_eleven/catalog
 GET /archetypes
 GET /archetypes/categories
 GET /archetypes/previews/status

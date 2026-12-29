@@ -76,8 +76,16 @@ def auth_dependencies(route) -> list[str]:
 
     def walk(dependant) -> None:
         for sub in getattr(dependant, "dependencies", None) or ():
-            name = getattr(getattr(sub, "call", None), "__name__", None)
-            if name in AUTH_CALL_NAMES:
+            call = getattr(sub, "call", None)
+            name = getattr(call, "__name__", None)
+            if name == "authenticate_request":
+                # Only the Studio guard verifies keys and memberships and enforces
+                # method-specific roles. A same-named function proves nothing.
+                from core.prod_auth_guard import authenticate_request
+
+                if call is authenticate_request:
+                    found.add("core.prod_auth_guard.authenticate_request")
+            elif name in AUTH_CALL_NAMES:
                 found.add(name)
             walk(sub)
 

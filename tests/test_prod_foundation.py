@@ -493,3 +493,25 @@ def test_issued_keys_are_unique_and_bound_to_the_service_secret(monkeypatch):
         ).fetchone()
     monkeypatch.setenv("RJ_ELEVEN_SIGNING_SECRET", secrets.token_hex(32))
     assert hash_api_key(key1) != digest
+
+
+def test_inventory_recognizes_only_the_real_studio_dependency():
+    from pathlib import Path
+    import runpy
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "dump_route_auth.py"
+    auth_dependencies = runpy.run_path(str(script))["auth_dependencies"]
+
+    app = FastAPI()
+    install_studio_routes(app)
+    route = next(
+        r
+        for r in app.routes
+        if isinstance(r, APIRoute) and r.path == PREFIX + "/catalog"
+    )
+    assert auth_dependencies(route) == ["core.prod_auth_guard.authenticate_request"]
+    impostor = SimpleNamespace(__name__="authenticate_request")
+    wrapper = SimpleNamespace(
+        dependant=SimpleNamespace(dependencies=[SimpleNamespace(call=impostor)])
+    )
+    assert auth_dependencies(wrapper) == []
