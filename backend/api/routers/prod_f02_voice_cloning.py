@@ -6,32 +6,37 @@ Mounted at both `/api/v2/rj_eleven/voice-cloning` and exact roadmap slug alias
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import base64
 import hashlib
+import hmac
 import json
+import math
+import os
 import secrets
+import struct
 import time
+from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException
-from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
-
 from core.prod_auth_guard import (
-    AuthenticatedPrincipal,
     NO_STORE_HEADERS,
+    AuthenticatedPrincipal,
     authenticate_request,
     get_tenant_usage_total,
     record_immutable_usage,
     require_roles,
 )
+from core.studio_provider import WorkerResult, decode_pcm, invoke
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
 from services.prod_batch1_domain import (
     build_cloudevent,
     build_ses2_fallback_envelope,
     canonical_sha256,
     compute_audit_checksum,
     consume_rate_token,
-    encrypt_aes256_gcm,
     is_tenant_degraded,
 )
 from services.prod_batch1_repo import (
@@ -49,18 +54,30 @@ EVENT_SOURCE = "/api/v2/rj_eleven/3-second-zero-shot-voice-cloning"
 _REPO = SqliteBatch1Repository(FEATURE_ID)
 
 
+class SpeakerEmbedding(WorkerResult):
+    model_id: str = Field(min_length=1, max_length=128)
+    vector: list[float] = Field(min_length=64, max_length=4096)
+
+
 class VoiceCloneCreateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", str_strip_whitespace=True, allow_inf_nan=False
+    )
 
     voice_name: str = Field(..., min_length=1, max_length=120)
-    reference_audio_b64: str = Field(..., min_length=8, max_length=200000)
+    reference_audio_b64: str = Field(..., min_length=8, max_length=4000000)
     reference_duration_ms: int = Field(..., ge=1000, le=30000)
-    consent_token_sha256: str = Field(..., min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+    consent_expires_at: int = Field(strict=True, gt=0)
+    consent_token_sha256: str = Field(
+        ..., min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$"
+    )
     target_language: str = Field(default="en", min_length=2, max_length=16)
 
 
 class VoiceCloneUpdateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", str_strip_whitespace=True, allow_inf_nan=False
+    )
 
     expected_version: int = Field(..., ge=1)
     voice_name: str = Field(..., min_length=1, max_length=120)
@@ -68,7 +85,9 @@ class VoiceCloneUpdateRequest(BaseModel):
     status: str = Field(default="ready", pattern=r"^(ready|degraded_fallback|revoked)$")
 
 
-def _serialize(rec: FeatureRecord, *, event: dict[str, Any] | None = None) -> dict[str, Any]:
+def _serialize(
+    rec: FeatureRecord, *, event: dict[str, Any] | None = None
+) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": rec.id,
         "feature_id": FEATURE_ID,
@@ -78,7 +97,9 @@ def _serialize(rec: FeatureRecord, *, event: dict[str, Any] | None = None) -> di
         "version": rec.version,
         "payload": rec.payload,
         "encryption_algorithm": "AES-256-GCM",
-        "embedding_ciphertext_sha256": hashlib.sha256(str(rec.extras["encrypted_embedding_b64"]).encode("ascii")).hexdigest(),
+        "embedding_ciphertext_sha256": hashlib.sha256(
+            str(rec.extras["encrypted_embedding_b64"]).encode("ascii")
+        ).hexdigest(),
         "audit_checksum": rec.audit_checksum,
         "degraded_fallback": rec.degraded_fallback,
         "latency_ms": rec.latency_ms,
@@ -90,7 +111,9 @@ def _serialize(rec: FeatureRecord, *, event: dict[str, Any] | None = None) -> di
         out["cloudevent"] = event
     if rec.degraded_fallback:
         out["resilience"] = build_ses2_fallback_envelope(
-            "OWN09", rec.id, "Zero-shot cloning GPU pool degraded; deterministic speaker-cache fallback active"
+            "OWN09",
+            rec.id,
+            "Primary pool degraded. Result from configured secondary worker.",
         )
     return out
 
@@ -103,6 +126,20 @@ def _register_routes(router: APIRouter) -> None:
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     ):
         require_roles(principal, {"member"})
+        idem = (idempotency_key or "").strip()
+        if not idem or len(idem) > 256:
+            raise HTTPException(
+                422, "Invalid Idempotency-Key", headers=NO_STORE_HEADERS
+            )
+        req_hash = canonical_sha256(body.model_dump())
+        try:
+            prior = _REPO.replay(principal.tenant_id, idem, req_hash)
+        except IdempotencyConflictError as exc:
+            raise HTTPException(
+                409, "Idempotency conflict", headers=NO_STORE_HEADERS
+            ) from exc
+        if prior is not None:
+            return JSONResponse(content=_serialize(prior), headers=NO_STORE_HEADERS)
         allowed, retry_after = consume_rate_token(principal.tenant_id, FEATURE_ID)
         if not allowed:
             raise HTTPException(
@@ -112,28 +149,85 @@ def _register_routes(router: APIRouter) -> None:
             )
 
         t0 = time.perf_counter()
-        idem = (idempotency_key or "").strip() or f"auto_{secrets.token_hex(8)}"
         degraded = is_tenant_degraded(principal.tenant_id)
         status = "degraded_fallback" if degraded else "ready"
         record_id = f"r02_f02_{secrets.token_hex(8)}"
 
-        voiceprint_sha256 = hashlib.sha256(body.reference_audio_b64.encode("utf-8")).hexdigest()
-        embedding_bytes = json.dumps(
-            {"voiceprint_sha256": voiceprint_sha256, "duration_ms": body.reference_duration_ms},
-            sort_keys=True,
-        ).encode("utf-8")
-        aad = f"{principal.tenant_id}:{record_id}".encode("utf-8")
-        enc_b64, nonce_b64 = encrypt_aes256_gcm("r02-f02-voiceprint", embedding_bytes, aad)
-
+        rate, samples = decode_pcm(body.reference_audio_b64, seconds=30)
+        if abs(len(samples) * 500 / rate - body.reference_duration_ms) > 1:
+            raise HTTPException(
+                422, "Reference duration mismatch", headers=NO_STORE_HEADERS
+            )
+        voiceprint_sha256 = hashlib.sha256(samples).hexdigest()
+        consent_key = os.getenv("RJ_ELEVEN_F02_CONSENT_SECRET", "").encode()
+        key_id = os.getenv("RJ_ELEVEN_F02_KEY_ID", "").strip()
+        try:
+            key = base64.b64decode(
+                os.getenv("RJ_ELEVEN_F02_AES_KEY", ""), validate=True
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                503, "Invalid voice key", headers=NO_STORE_HEADERS
+            ) from exc
+        if len(consent_key) < 32 or not key_id or len(key) != 32:
+            raise HTTPException(
+                503, "Voice credentials missing", headers=NO_STORE_HEADERS
+            )
+        consent = canonical_sha256(
+            [
+                "F02:v1",
+                principal.tenant_id,
+                principal.actor_id,
+                voiceprint_sha256,
+                rate,
+                body.voice_name,
+                body.target_language.lower(),
+                body.consent_expires_at,
+                idem,
+            ]
+        )
+        signature = hmac.digest(consent_key, consent.encode(), "sha256").hex()
+        if (
+            not hmac.compare_digest(signature, body.consent_token_sha256)
+            or not 0 < body.consent_expires_at - time.time() <= 900
+        ):
+            raise HTTPException(
+                403, "Invalid or expired consent", headers=NO_STORE_HEADERS
+            )
+        speaker = invoke(
+            FEATURE_ID,
+            principal.tenant_id,
+            idem,
+            {"audio_b64": body.reference_audio_b64},
+            SpeakerEmbedding,
+            fallback=degraded,
+        )
+        norm = math.hypot(*speaker.vector)
+        if norm == 0 or not math.isfinite(norm):
+            raise HTTPException(502, "Invalid embedding", headers=NO_STORE_HEADERS)
+        embedding_bytes = struct.pack(
+            f"<{len(speaker.vector)}f", *(x / norm for x in speaker.vector)
+        )
+        aad = canonical_sha256(
+            [principal.tenant_id, record_id, key_id, speaker.model_id]
+        ).encode()
+        nonce = secrets.token_bytes(12)
+        enc_b64 = base64.b64encode(
+            AESGCM(key).encrypt(nonce, embedding_bytes, aad)
+        ).decode()
+        nonce_b64 = base64.b64encode(nonce).decode()
         payload = {
+            "embedding_key_id": key_id,
+            "embedding_model": speaker.model_id,
             "voice_name": body.voice_name,
             "voiceprint_sha256": voiceprint_sha256,
             "reference_duration_ms": body.reference_duration_ms,
-            "consent_token_sha256": body.consent_token_sha256,
+            "consent_digest": consent,
             "target_language": body.target_language.lower(),
         }
-        req_hash = canonical_sha256(body.model_dump())
-        checksum = compute_audit_checksum(principal.tenant_id, FEATURE_ID, record_id, 1, payload)
+        checksum = compute_audit_checksum(
+            principal.tenant_id, FEATURE_ID, record_id, 1, payload
+        )
         latency_ms = (time.perf_counter() - t0) * 1000.0
         now = datetime.now(timezone.utc).isoformat()
         child_rows = [
@@ -142,11 +236,18 @@ def _register_routes(router: APIRouter) -> None:
                 INSERT INTO rj_eleven_core_f02_chunks (chunk_id, record_id, tenant_id, seq, chunk_sha256, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (f"vchk_{secrets.token_hex(6)}", record_id, principal.tenant_id, 1, voiceprint_sha256, now),
+                (
+                    f"vchk_{secrets.token_hex(6)}",
+                    record_id,
+                    principal.tenant_id,
+                    1,
+                    voiceprint_sha256,
+                    now,
+                ),
             )
         ]
         try:
-            rec, created = _REPO.create(
+            result = _REPO.create(
                 tenant_id=principal.tenant_id,
                 idempotency_key=idem,
                 request_hash=req_hash,
@@ -155,43 +256,83 @@ def _register_routes(router: APIRouter) -> None:
                 audit_checksum=checksum,
                 degraded_fallback=degraded,
                 latency_ms=latency_ms,
-                extras={"encrypted_embedding_b64": enc_b64, "embedding_nonce_b64": nonce_b64},
+                extras={
+                    "encrypted_embedding_b64": enc_b64,
+                    "embedding_nonce_b64": nonce_b64,
+                },
                 child_rows=child_rows,
                 record_id=record_id,
             )
         except IdempotencyConflictError as exc:
-            raise HTTPException(status_code=409, detail={"code": "IDEMPOTENCY_CONFLICT", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "IDEMPOTENCY_CONFLICT", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
 
-        if created:
-            record_immutable_usage(principal.tenant_id, FEATURE_ID, principal.actor_id, "create", units=1)
+        rec, created = result.record, result.created
+        if result.created:
+            record_immutable_usage(
+                principal.tenant_id, FEATURE_ID, principal.actor_id, "create", units=1
+            )
 
         evt = build_cloudevent(
             EVENT_TYPE,
             EVENT_SOURCE,
             principal.tenant_id,
             rec.id,
-            {"id": rec.id, "voice_name": body.voice_name, "voiceprint_sha256": voiceprint_sha256},
+            {
+                "id": rec.id,
+                "voice_name": body.voice_name,
+                "voiceprint_sha256": voiceprint_sha256,
+            },
         )
-        return JSONResponse(status_code=201 if created else 200, content=_serialize(rec, event=evt), headers=NO_STORE_HEADERS)
+        return JSONResponse(
+            status_code=201 if created else 200,
+            content=_serialize(rec, event=evt),
+            headers=NO_STORE_HEADERS,
+        )
 
     @router.get("")
-    def list_clones(principal: AuthenticatedPrincipal = Depends(authenticate_request), limit: int = 50):
+    def list_clones(
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+        limit: int = 50,
+    ):
         require_roles(principal, {"viewer"})
-        items = [_serialize(r) for r in _REPO.list_for_tenant(principal.tenant_id, limit=limit)]
+        items = [
+            _serialize(r)
+            for r in _REPO.list_for_tenant(principal.tenant_id, limit=limit)
+        ]
         return JSONResponse(
-            content={"feature_id": FEATURE_ID, "tenant_id": principal.tenant_id, "items": items, "count": len(items)},
+            content={
+                "feature_id": FEATURE_ID,
+                "tenant_id": principal.tenant_id,
+                "items": items,
+                "count": len(items),
+            },
             headers=NO_STORE_HEADERS,
         )
 
     @router.get("/{record_id}")
-    def get_clone(record_id: str, principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+    def get_clone(
+        record_id: str,
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+    ):
         require_roles(principal, {"viewer"})
         try:
             rec = _REPO.get(principal.tenant_id, record_id)
         except RecordNotFoundError as exc:
-            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         except CrossTenantAccessError as exc:
-            raise HTTPException(status_code=403, detail={"code": "TENANT_MISMATCH", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "TENANT_MISMATCH", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         return JSONResponse(content=_serialize(rec), headers=NO_STORE_HEADERS)
 
     @router.put("/{record_id}")
@@ -205,10 +346,23 @@ def _register_routes(router: APIRouter) -> None:
         try:
             current = _REPO.get(principal.tenant_id, record_id)
         except RecordNotFoundError as exc:
-            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         except CrossTenantAccessError as exc:
-            raise HTTPException(status_code=403, detail={"code": "TENANT_MISMATCH", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "TENANT_MISMATCH", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
 
+        if (
+            current.status == "revoked"
+            or body.target_language.lower() != current.payload["target_language"]
+        ):
+            raise HTTPException(409, "New consent required", headers=NO_STORE_HEADERS)
         updated_payload = {
             **current.payload,
             "voice_name": body.voice_name,
@@ -234,34 +388,64 @@ def _register_routes(router: APIRouter) -> None:
                 audit_checksum=checksum,
                 degraded_fallback=is_tenant_degraded(principal.tenant_id),
                 latency_ms=latency_ms,
-                extras=current.extras,
+                extras={"encrypted_embedding_b64": "", "embedding_nonce_b64": ""}
+                if body.status == "revoked"
+                else current.extras,
             )
         except OptimisticLockError as exc:
-            raise HTTPException(status_code=409, detail={"code": "VERSION_CONFLICT", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
-        record_immutable_usage(principal.tenant_id, FEATURE_ID, principal.actor_id, "update", units=1)
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "VERSION_CONFLICT", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
+        record_immutable_usage(
+            principal.tenant_id, FEATURE_ID, principal.actor_id, "update", units=1
+        )
         return JSONResponse(content=_serialize(rec), headers=NO_STORE_HEADERS)
 
     @router.delete("/{record_id}")
-    def delete_clone(record_id: str, principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+    def delete_clone(
+        record_id: str,
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+    ):
         require_roles(principal, {"operator"})
         try:
             result = _REPO.soft_delete_cascade(principal.tenant_id, record_id)
         except RecordNotFoundError as exc:
-            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         except CrossTenantAccessError as exc:
-            raise HTTPException(status_code=403, detail={"code": "TENANT_MISMATCH", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "TENANT_MISMATCH", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         result["usage_total"] = get_tenant_usage_total(principal.tenant_id, FEATURE_ID)
         return JSONResponse(content=result, headers=NO_STORE_HEADERS)
 
     @router.get("/{record_id}/events")
-    def stream_clone_events(record_id: str, principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+    def stream_clone_events(
+        record_id: str,
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+    ):
         require_roles(principal, {"viewer"})
         try:
             rec = _REPO.get(principal.tenant_id, record_id)
         except RecordNotFoundError as exc:
-            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         except CrossTenantAccessError as exc:
-            raise HTTPException(status_code=403, detail={"code": "TENANT_MISMATCH", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "TENANT_MISMATCH", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
 
         def _gen():
             for stage, pct in (("extract_voiceprint", 50), ("encrypt_aes256_gcm", 100)):
@@ -274,10 +458,14 @@ def _register_routes(router: APIRouter) -> None:
                 )
                 yield f"event: {EVENT_TYPE}\ndata: {json.dumps(evt)}\n\n"
 
-        return StreamingResponse(_gen(), media_type="text/event-stream", headers=NO_STORE_HEADERS)
+        return StreamingResponse(
+            _gen(), media_type="text/event-stream", headers=NO_STORE_HEADERS
+        )
 
 
-router = APIRouter(prefix="/api/v2/rj_eleven/voice-cloning", tags=["prod-r02-f02-voice-cloning"])
+router = APIRouter(
+    prefix="/api/v2/rj_eleven/voice-cloning", tags=["prod-r02-f02-voice-cloning"]
+)
 alias_router = APIRouter(
     prefix="/api/v2/rj_eleven/3-second-zero-shot-voice-cloning",
     tags=["prod-r02-f02-voice-cloning-alias"],
