@@ -6,24 +6,28 @@ Mounted at both `/api/v2/rj_eleven/lip-sync` and exact roadmap slug alias
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import hmac
 import json
+import logging
+import os
 import secrets
 import time
+from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException
-from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, model_validator
-
+import httpx
 from core.prod_auth_guard import (
-    AuthenticatedPrincipal,
     NO_STORE_HEADERS,
+    AuthenticatedPrincipal,
     authenticate_request,
     get_tenant_usage_total,
     record_immutable_usage,
     require_roles,
 )
+from core.studio_provider import WorkerResult, invoke
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from services.prod_batch1_domain import (
     build_cloudevent,
     build_ses2_fallback_envelope,
@@ -48,8 +52,16 @@ EVENT_SOURCE = "/api/v2/rj_eleven/lip-sync-video-dubbing"
 _REPO = SqliteBatch1Repository(FEATURE_ID)
 
 
+class DubbedVideo(WorkerResult):
+    output_asset_id: str = Field(min_length=1, max_length=128)
+    duration_ms: int = Field(gt=0)
+    span_confidences: list[float] = Field(min_length=1, max_length=50)
+
+
 class SourceSpan(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", str_strip_whitespace=True, allow_inf_nan=False
+    )
 
     start_ms: int = Field(..., ge=0)
     end_ms: int = Field(..., gt=0)
@@ -63,7 +75,9 @@ class SourceSpan(BaseModel):
 
 
 class LipSyncCreateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", str_strip_whitespace=True, allow_inf_nan=False
+    )
 
     video_asset_id: str = Field(..., min_length=1, max_length=128)
     source_language: str = Field(..., min_length=2, max_length=16)
@@ -71,16 +85,31 @@ class LipSyncCreateRequest(BaseModel):
     source_spans: list[SourceSpan] = Field(..., min_length=1, max_length=50)
     webhook_url: str | None = Field(default=None, pattern=r"^https://[^\s]+$")
 
+    @model_validator(mode="after")
+    def validate_spans(self) -> "LipSyncCreateRequest":
+        if any(
+            a.end_ms > b.start_ms
+            for a, b in zip(self.source_spans, self.source_spans[1:])
+        ):
+            raise ValueError("Spans must be ordered and non-overlapping")
+        return self
+
 
 class LipSyncUpdateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", str_strip_whitespace=True, allow_inf_nan=False
+    )
 
     expected_version: int = Field(..., ge=1)
     target_language: str = Field(..., min_length=2, max_length=16)
-    status: str = Field(default="aligned", pattern=r"^(aligned|degraded_fallback|reviewed)$")
+    status: str = Field(
+        default="aligned", pattern=r"^(aligned|degraded_fallback|reviewed)$"
+    )
 
 
-def _serialize(rec: FeatureRecord, *, event: dict[str, Any] | None = None) -> dict[str, Any]:
+def _serialize(
+    rec: FeatureRecord, *, event: dict[str, Any] | None = None
+) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": rec.id,
         "feature_id": FEATURE_ID,
@@ -102,19 +131,65 @@ def _serialize(rec: FeatureRecord, *, event: dict[str, Any] | None = None) -> di
         out["cloudevent"] = event
     if rec.degraded_fallback:
         out["resilience"] = build_ses2_fallback_envelope(
-            "OWN09", rec.id, "Lip-sync neural alignment degraded; deterministic heuristic span alignment active"
+            "OWN09",
+            rec.id,
+            "Primary pool degraded. Result from configured secondary worker.",
         )
     return out
+
+
+def _deliver(url: str, key: bytes, event: dict[str, Any]) -> None:
+    """Post only to the operator-approved destination after the database commit."""
+    data = json.dumps(event, sort_keys=True, separators=(",", ":")).encode()
+    signature = hmac.digest(key, data, "sha256").hex()
+    headers = {
+        "Content-Type": "application/json",
+        "Idempotency-Key": event["id"],
+        "X-RJ-Signature": "sha256=" + signature,
+    }
+    with httpx.Client(timeout=5, trust_env=False, follow_redirects=False) as client:
+        for attempt in range(1, 4):
+            try:
+                with client.stream(
+                    "POST", url, content=data, headers=headers
+                ) as response:
+                    if response.is_success:
+                        return
+                    if response.status_code < 500 and response.status_code not in {
+                        408,
+                        429,
+                    }:
+                        break
+            except httpx.TransportError:
+                continue
+    logging.getLogger(__name__).error(
+        "Dubbing event %s failed after %d attempts", event["id"], attempt
+    )
 
 
 def _register_routes(router: APIRouter) -> None:
     @router.post("")
     def create_lip_sync(
         body: LipSyncCreateRequest,
+        tasks: BackgroundTasks,
         principal: AuthenticatedPrincipal = Depends(authenticate_request),
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     ):
         require_roles(principal, {"member"})
+        idem = (idempotency_key or "").strip()
+        if not idem or len(idem) > 256:
+            raise HTTPException(
+                422, "Invalid Idempotency-Key", headers=NO_STORE_HEADERS
+            )
+        req_hash = canonical_sha256(body.model_dump())
+        try:
+            prior = _REPO.replay(principal.tenant_id, idem, req_hash)
+        except IdempotencyConflictError as exc:
+            raise HTTPException(
+                409, "Idempotency conflict", headers=NO_STORE_HEADERS
+            ) from exc
+        if prior is not None:
+            return JSONResponse(content=_serialize(prior), headers=NO_STORE_HEADERS)
         allowed, retry_after = consume_rate_token(principal.tenant_id, FEATURE_ID)
         if not allowed:
             raise HTTPException(
@@ -124,26 +199,81 @@ def _register_routes(router: APIRouter) -> None:
             )
 
         t0 = time.perf_counter()
-        idem = (idempotency_key or "").strip() or f"auto_{secrets.token_hex(8)}"
         degraded = is_tenant_degraded(principal.tenant_id)
         status = "degraded_fallback" if degraded else "aligned"
         record_id = f"r02_f04_{secrets.token_hex(8)}"
 
         spans_dump = [s.model_dump() for s in body.source_spans]
         total_ms = sum(s["end_ms"] - s["start_ms"] for s in spans_dump)
-        confidence = round(0.965 if not degraded else 0.88, 3)
+        if body.webhook_url and body.webhook_url != os.getenv(
+            "RJ_ELEVEN_F04_WEBHOOK_URL"
+        ):
+            raise HTTPException(
+                422, "Webhook destination not registered", headers=NO_STORE_HEADERS
+            )
+        webhook_key = os.getenv("RJ_ELEVEN_F04_WEBHOOK_SECRET", "").encode()
+        if body.webhook_url:
+            try:
+                endpoint = httpx.URL(body.webhook_url)
+            except httpx.InvalidURL as exc:
+                raise HTTPException(
+                    422, "Invalid webhook URL", headers=NO_STORE_HEADERS
+                ) from exc
+            if (
+                not endpoint.host
+                or endpoint.userinfo
+                or endpoint.query
+                or endpoint.fragment
+                or endpoint.scheme != "https"
+                or len(webhook_key) < 32
+                or os.getenv("RJ_ELEVEN_F04_WEBHOOK_TENANT") != principal.tenant_id
+            ):
+                raise HTTPException(
+                    503, "Webhook not provisioned", headers=NO_STORE_HEADERS
+                )
+        output = invoke(
+            FEATURE_ID,
+            principal.tenant_id,
+            idem,
+            body.model_dump(exclude={"webhook_url"}),
+            DubbedVideo,
+            fallback=degraded,
+        )
+        scores = output.span_confidences
+        if (
+            output.output_asset_id == body.video_asset_id
+            or len(scores) != len(spans_dump)
+            or any(not 0 <= score <= 1 for score in scores)
+            or output.duration_ms < body.source_spans[-1].end_ms
+        ):
+            raise HTTPException(
+                502, "Invalid alignment output", headers=NO_STORE_HEADERS
+            )
+        confidence = (
+            sum(
+                score * (span.end_ms - span.start_ms)
+                for score, span in zip(scores, body.source_spans, strict=True)
+            )
+            / total_ms
+        )
 
         payload = {
             "video_asset_id": body.video_asset_id,
+            "output_asset_id": output.output_asset_id,
+            "span_confidences": scores,
+            "duration_ms": output.duration_ms,
             "source_language": body.source_language.lower(),
             "target_language": body.target_language.lower(),
             "span_count": len(spans_dump),
             "total_duration_ms": total_ms,
             "webhook_configured": bool(body.webhook_url),
         }
-        webhook_sig = sign_webhook_payload({"record_id": record_id, "tenant_id": principal.tenant_id, **payload})
-        req_hash = canonical_sha256(body.model_dump())
-        checksum = compute_audit_checksum(principal.tenant_id, FEATURE_ID, record_id, 1, payload)
+        webhook_sig = sign_webhook_payload(
+            {"record_id": record_id, "tenant_id": principal.tenant_id, **payload}
+        )
+        checksum = compute_audit_checksum(
+            principal.tenant_id, FEATURE_ID, record_id, 1, payload
+        )
         latency_ms = (time.perf_counter() - t0) * 1000.0
         now = datetime.now(timezone.utc).isoformat()
         child_rows = [
@@ -165,7 +295,7 @@ def _register_routes(router: APIRouter) -> None:
             for s in spans_dump
         ]
         try:
-            rec, created = _REPO.create(
+            result = _REPO.create(
                 tenant_id=principal.tenant_id,
                 idempotency_key=idem,
                 request_hash=req_hash,
@@ -174,43 +304,85 @@ def _register_routes(router: APIRouter) -> None:
                 audit_checksum=checksum,
                 degraded_fallback=degraded,
                 latency_ms=latency_ms,
-                extras={"confidence_score": confidence, "webhook_signature": webhook_sig},
+                extras={
+                    "confidence_score": confidence,
+                    "webhook_signature": webhook_sig,
+                },
                 child_rows=child_rows,
                 record_id=record_id,
             )
         except IdempotencyConflictError as exc:
-            raise HTTPException(status_code=409, detail={"code": "IDEMPOTENCY_CONFLICT", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "IDEMPOTENCY_CONFLICT", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
 
-        if created:
-            record_immutable_usage(principal.tenant_id, FEATURE_ID, principal.actor_id, "create", units=1)
+        rec, created = result.record, result.created
+        if result.created:
+            record_immutable_usage(
+                principal.tenant_id, FEATURE_ID, principal.actor_id, "create", units=1
+            )
 
         evt = build_cloudevent(
             EVENT_TYPE,
             EVENT_SOURCE,
             principal.tenant_id,
             rec.id,
-            {"id": rec.id, "confidence_score": confidence, "span_count": len(spans_dump)},
+            {
+                "id": rec.id,
+                "confidence_score": confidence,
+                "span_count": len(spans_dump),
+            },
         )
-        return JSONResponse(status_code=201 if created else 200, content=_serialize(rec, event=evt), headers=NO_STORE_HEADERS)
+        if result.created and body.webhook_url:
+            tasks.add_task(_deliver, body.webhook_url, webhook_key, evt)
+        return JSONResponse(
+            status_code=201 if created else 200,
+            content=_serialize(rec, event=evt),
+            headers=NO_STORE_HEADERS,
+        )
 
     @router.get("")
-    def list_lip_sync(principal: AuthenticatedPrincipal = Depends(authenticate_request), limit: int = 50):
+    def list_lip_sync(
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+        limit: int = 50,
+    ):
         require_roles(principal, {"viewer"})
-        items = [_serialize(r) for r in _REPO.list_for_tenant(principal.tenant_id, limit=limit)]
+        items = [
+            _serialize(r)
+            for r in _REPO.list_for_tenant(principal.tenant_id, limit=limit)
+        ]
         return JSONResponse(
-            content={"feature_id": FEATURE_ID, "tenant_id": principal.tenant_id, "items": items, "count": len(items)},
+            content={
+                "feature_id": FEATURE_ID,
+                "tenant_id": principal.tenant_id,
+                "items": items,
+                "count": len(items),
+            },
             headers=NO_STORE_HEADERS,
         )
 
     @router.get("/{record_id}")
-    def get_lip_sync(record_id: str, principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+    def get_lip_sync(
+        record_id: str,
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+    ):
         require_roles(principal, {"viewer"})
         try:
             rec = _REPO.get(principal.tenant_id, record_id)
         except RecordNotFoundError as exc:
-            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         except CrossTenantAccessError as exc:
-            raise HTTPException(status_code=403, detail={"code": "TENANT_MISMATCH", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "TENANT_MISMATCH", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         return JSONResponse(content=_serialize(rec), headers=NO_STORE_HEADERS)
 
     @router.put("/{record_id}")
@@ -224,13 +396,36 @@ def _register_routes(router: APIRouter) -> None:
         try:
             current = _REPO.get(principal.tenant_id, record_id)
         except RecordNotFoundError as exc:
-            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         except CrossTenantAccessError as exc:
-            raise HTTPException(status_code=403, detail={"code": "TENANT_MISMATCH", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "TENANT_MISMATCH", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
 
-        updated_payload = {**current.payload, "target_language": body.target_language.lower()}
+        if body.target_language.lower() != current.payload[
+            "target_language"
+        ] or not current.payload.get("output_asset_id"):
+            raise HTTPException(
+                409, "A new alignment is required", headers=NO_STORE_HEADERS
+            )
+        updated_payload = {
+            **current.payload,
+            "target_language": body.target_language.lower(),
+        }
         next_version = current.version + 1
-        webhook_sig = sign_webhook_payload({"record_id": record_id, "tenant_id": principal.tenant_id, **updated_payload})
+        webhook_sig = sign_webhook_payload(
+            {
+                "record_id": record_id,
+                "tenant_id": principal.tenant_id,
+                **updated_payload,
+            }
+        )
         checksum = compute_audit_checksum(
             principal.tenant_id,
             FEATURE_ID,
@@ -256,31 +451,59 @@ def _register_routes(router: APIRouter) -> None:
                 },
             )
         except OptimisticLockError as exc:
-            raise HTTPException(status_code=409, detail={"code": "VERSION_CONFLICT", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
-        record_immutable_usage(principal.tenant_id, FEATURE_ID, principal.actor_id, "update", units=1)
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "VERSION_CONFLICT", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
+        record_immutable_usage(
+            principal.tenant_id, FEATURE_ID, principal.actor_id, "update", units=1
+        )
         return JSONResponse(content=_serialize(rec), headers=NO_STORE_HEADERS)
 
     @router.delete("/{record_id}")
-    def delete_lip_sync(record_id: str, principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+    def delete_lip_sync(
+        record_id: str,
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+    ):
         require_roles(principal, {"operator"})
         try:
             result = _REPO.soft_delete_cascade(principal.tenant_id, record_id)
         except RecordNotFoundError as exc:
-            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         except CrossTenantAccessError as exc:
-            raise HTTPException(status_code=403, detail={"code": "TENANT_MISMATCH", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "TENANT_MISMATCH", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         result["usage_total"] = get_tenant_usage_total(principal.tenant_id, FEATURE_ID)
         return JSONResponse(content=result, headers=NO_STORE_HEADERS)
 
     @router.get("/{record_id}/events")
-    def stream_lip_sync_events(record_id: str, principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+    def stream_lip_sync_events(
+        record_id: str,
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+    ):
         require_roles(principal, {"viewer"})
         try:
             rec = _REPO.get(principal.tenant_id, record_id)
         except RecordNotFoundError as exc:
-            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         except CrossTenantAccessError as exc:
-            raise HTTPException(status_code=403, detail={"code": "TENANT_MISMATCH", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "TENANT_MISMATCH", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
 
         def _gen():
             for stage, pct in (("ground_spans", 50), ("calibrate_lip_sync", 100)):
@@ -289,11 +512,17 @@ def _register_routes(router: APIRouter) -> None:
                     EVENT_SOURCE,
                     principal.tenant_id,
                     rec.id,
-                    {"stage": stage, "progress_pct": pct, "confidence_score": float(rec.extras["confidence_score"])},
+                    {
+                        "stage": stage,
+                        "progress_pct": pct,
+                        "confidence_score": float(rec.extras["confidence_score"]),
+                    },
                 )
                 yield f"event: {EVENT_TYPE}\ndata: {json.dumps(evt)}\n\n"
 
-        return StreamingResponse(_gen(), media_type="text/event-stream", headers=NO_STORE_HEADERS)
+        return StreamingResponse(
+            _gen(), media_type="text/event-stream", headers=NO_STORE_HEADERS
+        )
 
 
 router = APIRouter(prefix="/api/v2/rj_eleven/lip-sync", tags=["prod-r02-f04-lip-sync"])

@@ -2,29 +2,41 @@
 
 from __future__ import annotations
 
+import base64
 import importlib
 import inspect
+import io
+import json
+import secrets
 import sqlite3
+import wave
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
+from typing import Any
 
+import numpy as np
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
+from api.prod_routes import install_studio_routes
+from core import config, db
 from core.prod_auth_guard import (
+    get_tenant_usage_total,
     init_prod_auth_tables,
     provision_api_key,
     provision_membership,
 )
-from services.prod_batch1_domain import reset_resilience_state
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from services.prod_batch1_domain import canonical_sha256, reset_resilience_state
 
 
 def _build_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[TestClient, str, str, str, str, Path]:
     db_file = tmp_path / "r02_f04.sqlite3"
-    monkeypatch.setenv("OMNIVOICE_DB_PATH", str(db_file))
-    monkeypatch.setenv("RJ_ELEVEN_SIGNING_SECRET", "test-signing-secret-at-least-32-bytes-long-0001")
+    for target in (db, config):
+        monkeypatch.setattr(target, "DB_PATH", str(db_file))
+    monkeypatch.setenv("RJ_ELEVEN_SIGNING_SECRET", secrets.token_hex(32))
     reset_resilience_state()
 
     conn = sqlite3.connect(str(db_file))
@@ -48,25 +60,35 @@ def _build_client(
         conn.commit()
         conn.close()
 
-    provision_membership("tenant-a", "actor-a", ["admin", "member", "viewer"], active=True)
-    _, member_key = provision_api_key("tenant-a", "actor-a", ["admin", "member", "viewer"])
+    provision_membership(
+        "tenant-a", "actor-a", ["admin", "member", "viewer"], active=True
+    )
+    _, member_key = provision_api_key(
+        "tenant-a", "actor-a", ["admin", "member", "viewer"]
+    )
     provision_membership("tenant-a", "viewer-a", ["viewer"], active=True)
     _, viewer_key = provision_api_key("tenant-a", "viewer-a", ["viewer"])
 
     router_mod = importlib.import_module("api.routers.prod_f04_lip_sync")
     app = FastAPI()
-    app.include_router(router_mod.router)
-    app.include_router(router_mod.alias_router)
+    install_studio_routes(app)
     primary_prefix = router_mod.router.prefix
     alias_prefix = router_mod.alias_router.prefix
-    return TestClient(app), member_key, viewer_key, primary_prefix, alias_prefix, db_file
+    return (
+        TestClient(app),
+        member_key,
+        viewer_key,
+        primary_prefix,
+        alias_prefix,
+        db_file,
+    )
 
 
 def test_r02_f04_isolated_auth_validation_and_routes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client, member_key, viewer_key, primary_prefix, alias_prefix, db_file = _build_client(
-        tmp_path, monkeypatch
+    client, member_key, viewer_key, primary_prefix, alias_prefix, db_file = (
+        _build_client(tmp_path, monkeypatch)
     )
 
     # 1. Fail-closed 401 without credentials
@@ -90,11 +112,19 @@ def test_r02_f04_isolated_auth_validation_and_routes(
     assert "no-store" in list_alias.headers.get("cache-control", "").lower()
 
     # 4. Viewer role cannot mutate via POST (403 or 422 before/after auth)
-    viewer_post = client.post(primary_prefix, headers={"x-api-key": viewer_key}, json={})
+    viewer_post = client.post(
+        primary_prefix,
+        headers={"x-api-key": viewer_key, "Idempotency-Key": "viewer"},
+        json={},
+    )
     assert viewer_post.status_code in (403, 422)
 
     # 5. Empty invalid payload rejected with 422
-    bad_post = client.post(primary_prefix, headers={"x-api-key": member_key}, json={})
+    bad_post = client.post(
+        primary_prefix,
+        headers={"x-api-key": member_key, "Idempotency-Key": "empty"},
+        json={},
+    )
     assert bad_post.status_code == 422
 
     # 6. Unknown record returns 404
@@ -104,3 +134,168 @@ def test_r02_f04_isolated_auth_validation_and_routes(
     )
     assert missing.status_code == 404
     assert db_file.exists()
+
+
+def _audio() -> tuple[str, bytes]:
+    samples = np.zeros(48000, dtype="<i2")
+    samples[8000:40000] = (5000 * np.sin(np.arange(32000) * 0.13)).astype("<i2")
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as out:
+        out.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+        out.writeframes(samples.tobytes())
+    return base64.b64encode(buf.getvalue()).decode(), samples.tobytes()
+
+
+def test_worker_contract_and_transaction(tmp_path, monkeypatch):
+    """Exercise the installed router, loopback HTTP contract, SQLite, metering and alias replay."""
+    client, member, viewer, path, alias, db_file = _build_client(tmp_path, monkeypatch)
+    key = secrets.token_hex(12)
+    headers = {"x-api-key": member, "Idempotency-Key": key}
+    token = secrets.token_hex(24)
+    prefix = "RJ_ELEVEN_F04"
+    monkeypatch.delenv(prefix + "_URL", raising=False)
+    monkeypatch.setenv(prefix + "_TOKEN", token)
+    seen: list[dict[str, Any]] = []
+    audio, pcm = _audio()
+    body: dict[str, Any]
+    span = {"start_ms": 0, "end_ms": 100, "transcript": "First"}
+    body = {
+        "video_asset_id": "video-a",
+        "source_language": "en",
+        "target_language": "fr",
+        "source_spans": [
+            span,
+            {"start_ms": 100, "end_ms": 400, "transcript": "Second"},
+        ],
+    }
+    reply = {
+        "output_asset_id": "output",
+        "duration_ms": 400,
+        "span_confidences": [0.4, 0.8],
+    }
+    assert (
+        client.post(
+            path, headers=headers, json=body | {"source_spans": [span, span]}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            path, headers=headers, json=body | {"webhook_url": "https://other.invalid"}
+        ).status_code
+        == 422
+    )
+
+    assert (
+        client.post(path, headers={"x-api-key": member}, json=body).status_code == 422
+    )
+    assert (
+        client.post(
+            path, headers=headers | {"x-api-key": viewer}, json=body
+        ).status_code
+        == 403
+    )
+    assert client.post(path, headers=headers, json=body).status_code == 503
+
+    class Worker(BaseHTTPRequestHandler):
+        def do_POST(self):
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            assert self.headers["Authorization"] == "Bearer " + token
+            assert self.headers["X-Request-SHA256"] == canonical_sha256(data)
+            assert data["tenant"] == "tenant-a" and data["feature"] == "R02-F04"
+            seen.append(data)
+            digest = canonical_sha256(data) if len(seen) > 1 else "wrong"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({**reply, "request_sha256": digest}).encode())
+
+    with HTTPServer(("127.0.0.1", 0), Worker) as server:
+        monkeypatch.setenv(prefix + "_URL", f"http://127.0.0.1:{server.server_port}")
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+        thread.start()
+        try:
+            assert client.post(path, headers=headers, json=body).status_code == 502
+            assert client.get(alias, headers=headers).json()["items"] == []
+            assert get_tenant_usage_total("tenant-a", "R02-F04") == 0
+            response = client.post(path, headers=headers, json=body)
+            assert response.status_code == 201, response.text
+            record = response.json()
+            rid = record["id"]
+            stream = f"{alias}/{rid}/events"
+            initial = client.get(stream, headers=headers)
+            assert initial.status_code == 200 and "id: 1" in initial.text
+            assert (
+                client.get(stream, headers=headers | {"Last-Event-ID": "1"}).text == ""
+            )
+            assert (
+                client.get(
+                    stream, headers=headers | {"Last-Event-ID": "-1"}
+                ).status_code
+                == 422
+            )
+            assert record["version"] == 1 and record["usage_total"] == 1
+            assert audio not in response.text
+            replay = client.post(alias, headers=headers, json=body)
+            assert replay.status_code == 200 and replay.json()["id"] == rid
+            changed = dict(body)
+            changed[next(iter(body))] = "different"
+            assert client.post(alias, headers=headers, json=changed).status_code == 409
+            assert len(seen) == 2
+            assert get_tenant_usage_total("tenant-a", "R02-F04") == 1
+            provision_membership("tenant-b", "actor-b", ["admin"])
+            other = provision_api_key("tenant-b", "actor-b", ["admin"])[1]
+            assert client.get(alias, headers={"x-api-key": other}).json()["items"] == []
+            assert client.get(
+                f"{path}/{rid}", headers={"x-api-key": other}
+            ).status_code in (403, 404)
+            assert record["confidence_score"] == pytest.approx(0.7)
+            assert record["payload"]["output_asset_id"] == "output"
+            update = {
+                "expected_version": 1,
+                "target_language": "de",
+                "status": "reviewed",
+            }
+            assert (
+                client.put(f"{path}/{rid}", headers=headers, json=update).status_code
+                == 409
+            )
+
+            assert client.delete(f"{path}/{rid}", headers=headers).status_code == 200
+            assert client.post(alias, headers=headers, json=body).status_code == 409
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_signed_notification_retries_with_stable_id():
+    import hmac
+
+    from api.routers.prod_f04_lip_sync import _deliver
+
+    key = secrets.token_bytes(32)
+    received = []
+
+    class Sink(BaseHTTPRequestHandler):
+        def do_POST(self):
+            data = self.rfile.read(int(self.headers["Content-Length"]))
+            received.append(
+                (self.headers["Idempotency-Key"], self.headers["X-RJ-Signature"], data)
+            )
+            self.send_response(503 if len(received) < 3 else 204)
+            self.end_headers()
+
+    with HTTPServer(("127.0.0.1", 0), Sink) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+        thread.start()
+        try:
+            _deliver(f"http://127.0.0.1:{server.server_port}", key, {"id": "event-1"})
+        finally:
+            server.shutdown()
+            thread.join()
+    assert len(received) == 3 and len(set(received)) == 1
+    identifier, signature, data = received[0]
+    assert identifier == "event-1"
+    assert hmac.compare_digest(
+        signature, "sha256=" + hmac.digest(key, data, "sha256").hex()
+    )

@@ -3473,6 +3473,86 @@
     "title": "JobEventWatermark",
     "type": "object"
    },
+   "LipSyncCreateRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "source_language": {
+      "maxLength": 16,
+      "minLength": 2,
+      "title": "Source Language",
+      "type": "string"
+     },
+     "source_spans": {
+      "items": {
+       "$ref": "#/components/schemas/SourceSpan"
+      },
+      "maxItems": 50,
+      "minItems": 1,
+      "title": "Source Spans",
+      "type": "array"
+     },
+     "target_language": {
+      "maxLength": 16,
+      "minLength": 2,
+      "title": "Target Language",
+      "type": "string"
+     },
+     "video_asset_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Video Asset Id",
+      "type": "string"
+     },
+     "webhook_url": {
+      "anyOf": [
+       {
+        "pattern": "^https://[^\\s]+$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Webhook Url"
+     }
+    },
+    "required": [
+     "video_asset_id",
+     "source_language",
+     "target_language",
+     "source_spans"
+    ],
+    "title": "LipSyncCreateRequest",
+    "type": "object"
+   },
+   "LipSyncUpdateRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "expected_version": {
+      "minimum": 1.0,
+      "title": "Expected Version",
+      "type": "integer"
+     },
+     "status": {
+      "default": "aligned",
+      "pattern": "^(aligned|degraded_fallback|reviewed)$",
+      "title": "Status",
+      "type": "string"
+     },
+     "target_language": {
+      "maxLength": 16,
+      "minLength": 2,
+      "title": "Target Language",
+      "type": "string"
+     }
+    },
+    "required": [
+     "expected_version",
+     "target_language"
+    ],
+    "title": "LipSyncUpdateRequest",
+    "type": "object"
+   },
    "LocalValue": {
     "properties": {
      "key": {
@@ -4918,6 +4998,34 @@
      "text"
     ],
     "title": "SoundGenerationRequest",
+    "type": "object"
+   },
+   "SourceSpan": {
+    "additionalProperties": false,
+    "properties": {
+     "end_ms": {
+      "exclusiveMinimum": 0.0,
+      "title": "End Ms",
+      "type": "integer"
+     },
+     "start_ms": {
+      "minimum": 0.0,
+      "title": "Start Ms",
+      "type": "integer"
+     },
+     "transcript": {
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Transcript",
+      "type": "string"
+     }
+    },
+    "required": [
+     "start_ms",
+     "end_ms",
+     "transcript"
+    ],
+    "title": "SourceSpan",
     "type": "object"
    },
    "SpeechAuthCapabilities": {
@@ -10290,6 +10398,580 @@
      }
     },
     "summary": "Catalog"
+   }
+  },
+  "/api/v2/rj_eleven/lip-sync": {
+   "get": {
+    "operationId": "list_lip_sync_api_v2_rj_eleven_lip_sync_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Lip Sync",
+    "tags": [
+     "prod-r02-f04-lip-sync"
+    ]
+   },
+   "post": {
+    "operationId": "create_lip_sync_api_v2_rj_eleven_lip_sync_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LipSyncCreateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Lip Sync",
+    "tags": [
+     "prod-r02-f04-lip-sync"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/lip-sync-video-dubbing": {
+   "get": {
+    "operationId": "list_lip_sync_api_v2_rj_eleven_lip_sync_video_dubbing_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Lip Sync",
+    "tags": [
+     "prod-r02-f04-lip-sync-alias"
+    ]
+   },
+   "post": {
+    "operationId": "create_lip_sync_api_v2_rj_eleven_lip_sync_video_dubbing_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LipSyncCreateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Lip Sync",
+    "tags": [
+     "prod-r02-f04-lip-sync-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/lip-sync-video-dubbing/{record_id}": {
+   "delete": {
+    "operationId": "delete_lip_sync_api_v2_rj_eleven_lip_sync_video_dubbing__record_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Lip Sync",
+    "tags": [
+     "prod-r02-f04-lip-sync-alias"
+    ]
+   },
+   "get": {
+    "operationId": "get_lip_sync_api_v2_rj_eleven_lip_sync_video_dubbing__record_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Lip Sync",
+    "tags": [
+     "prod-r02-f04-lip-sync-alias"
+    ]
+   },
+   "put": {
+    "operationId": "update_lip_sync_api_v2_rj_eleven_lip_sync_video_dubbing__record_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LipSyncUpdateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Update Lip Sync",
+    "tags": [
+     "prod-r02-f04-lip-sync-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/lip-sync-video-dubbing/{record_id}/events": {
+   "get": {
+    "description": "Replay committed changes and optionally follow for up to 30 seconds.",
+    "operationId": "stream_lip_sync_events_api_v2_rj_eleven_lip_sync_video_dubbing__record_id__events_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "follow",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 30,
+       "minimum": 0,
+       "title": "Follow",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "last-event-id",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9223372036854775807,
+       "minimum": 0,
+       "title": "Last-Event-Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stream Lip Sync Events",
+    "tags": [
+     "prod-r02-f04-lip-sync-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/lip-sync/{record_id}": {
+   "delete": {
+    "operationId": "delete_lip_sync_api_v2_rj_eleven_lip_sync__record_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Lip Sync",
+    "tags": [
+     "prod-r02-f04-lip-sync"
+    ]
+   },
+   "get": {
+    "operationId": "get_lip_sync_api_v2_rj_eleven_lip_sync__record_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Lip Sync",
+    "tags": [
+     "prod-r02-f04-lip-sync"
+    ]
+   },
+   "put": {
+    "operationId": "update_lip_sync_api_v2_rj_eleven_lip_sync__record_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LipSyncUpdateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Update Lip Sync",
+    "tags": [
+     "prod-r02-f04-lip-sync"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/lip-sync/{record_id}/events": {
+   "get": {
+    "description": "Replay committed changes and optionally follow for up to 30 seconds.",
+    "operationId": "stream_lip_sync_events_api_v2_rj_eleven_lip_sync__record_id__events_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "follow",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 30,
+       "minimum": 0,
+       "title": "Follow",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "last-event-id",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9223372036854775807,
+       "minimum": 0,
+       "title": "Last-Event-Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stream Lip Sync Events",
+    "tags": [
+     "prod-r02-f04-lip-sync"
+    ]
    }
   },
   "/archetypes": {

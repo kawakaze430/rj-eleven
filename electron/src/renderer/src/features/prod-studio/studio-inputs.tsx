@@ -1,0 +1,235 @@
+import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { apiFetch } from '@/lib/api/client';
+
+interface Control {
+  name: string;
+  label?: string;
+  kind?: 'number' | 'file' | 'timeline' | 'range';
+  min?: number;
+  max?: number;
+  step?: number;
+  initial?: number;
+  choices?: string[];
+}
+interface Panel {
+  fields: Control[];
+  playback?: boolean;
+}
+const panels = import.meta.glob<Panel>('./studio-panel-*.ts', { eager: true, import: 'default' });
+const panel = (feature: string) => panels['./studio-panel-' + feature + '.ts'];
+
+export function StudioInputs({
+  feature,
+  draft,
+  change,
+  operation,
+}: {
+  feature: string;
+  draft: string;
+  change: (value: string) => void;
+  operation: string;
+}) {
+  const { t } = useTranslation();
+  const [badFile, setBadFile] = useState(false);
+  const active = useRef<FileReader | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
+  const config = panel(feature);
+  if (!config) return null;
+  let values: Record<string, unknown>;
+  try {
+    values = JSON.parse(draft);
+    if (!values || Array.isArray(values) || typeof values !== 'object') return null;
+  } catch {
+    return null;
+  }
+  const patch = (data: Record<string, unknown>) =>
+    change(JSON.stringify({ ...values, ...data }, null, 2));
+  const style = 'rounded-md border border-border bg-background px-2 py-1.5 text-sm w-full';
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      {feature === 'R02-F02' && (
+        <code className="col-span-full break-all">Idempotency-Key · {operation}</code>
+      )}
+      {config.fields.map(({ name, label, kind, min, max, step, initial, choices }) => {
+        const value = values[name] ?? initial ?? '';
+        const caption = label ? t(label) : name;
+        if (kind === 'file')
+          return (
+            <label key={name} className="col-span-full">
+              {caption} · PCM16 WAV
+              <input
+                type="file"
+                className={style}
+                accept="audio/wav,.wav"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  active.current?.abort();
+                  if (!file) return;
+                  if (file.size > (max ?? 12_000_000)) {
+                    setBadFile(true);
+                    patch({ [name]: undefined });
+                    return;
+                  }
+                  const reader = new FileReader();
+                  active.current = reader;
+                  setBadFile(false);
+                  reader.onerror = () => {
+                    setBadFile(true);
+                    patch({ [name]: undefined });
+                  };
+                  reader.onload = () => {
+                    if (typeof reader.result !== 'string') return;
+                    const encoded = reader.result.split(',')[1];
+                    patch({ [name]: encoded });
+                  };
+                  reader.readAsDataURL(file);
+                }}
+              />
+              {badFile && <span role="alert">{t('common.error')} · WAV</span>}
+            </label>
+          );
+        if (kind === 'timeline') {
+          const spans = Array.isArray(value) ? value : [];
+          return (
+            <div key={name} className="col-span-full grid gap-2">
+              {spans.map((span, i) => (
+                <div key={i} className="flex gap-1">
+                  {['start_ms', 'end_ms', 'transcript'].map((attr) => (
+                    <label key={attr}>
+                      {attr}
+                      <input
+                        className={style}
+                        type={attr === 'transcript' ? 'text' : 'number'}
+                        min={0}
+                        value={String(span?.[attr] ?? '')}
+                        onChange={(e) =>
+                          patch({
+                            [name]: spans.map((s, j) =>
+                              i !== j
+                                ? s
+                                : {
+                                    ...s,
+                                    [attr]:
+                                      attr === 'transcript'
+                                        ? e.target.value
+                                        : e.target.valueAsNumber,
+                                  },
+                            ),
+                          })
+                        }
+                      />
+                    </label>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => patch({ [name]: spans.filter((_, j) => i !== j) })}
+                  >
+                    {t('common.delete')}
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                className={style}
+                disabled={spans.length >= 50}
+                onClick={() => {
+                  const start = Number(spans.at(-1)?.end_ms ?? 0);
+                  patch({
+                    [name]: [...spans, { start_ms: start, end_ms: start + 1000, transcript: '' }],
+                  });
+                }}
+              >
+                {t('pronunciation.add')}
+              </button>
+            </div>
+          );
+        }
+        return (
+          <label key={name} className="grid gap-1 text-sm">
+            {caption}
+            {kind === 'range' ? ' · ' + String(value) : ''}
+            {choices ? (
+              <select
+                className={style}
+                value={String(value)}
+                onChange={(e) => patch({ [name]: e.target.value })}
+              >
+                <option value="">—</option>
+                {choices.map((item) => (
+                  <option key={item}>{item}</option>
+                ))}
+              </select>
+            ) : (
+              <input
+                className={style}
+                type={kind ?? 'text'}
+                value={String(value)}
+                min={min}
+                max={max}
+                step={step}
+                onChange={(e) => patch({ [name]: kind ? e.target.valueAsNumber : e.target.value })}
+              />
+            )}
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
+export function StudioAudio({
+  feature,
+  path,
+  apiKey,
+}: {
+  feature: string;
+  path: string;
+  apiKey: string;
+}) {
+  const { t } = useTranslation();
+  const [url, setUrl] = useState('');
+  const [error, setError] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const controller = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      controller.current?.abort();
+      if (url) URL.revokeObjectURL(url);
+    },
+    [url],
+  );
+  if (!panel(feature)?.playback) return null;
+  if (url) return <audio controls src={url} className="w-full" />;
+  return (
+    <button
+      type="button"
+      disabled={loading}
+      className="rounded-md border border-border px-3 py-1.5"
+      onClick={async () => {
+        const abort = new AbortController();
+        controller.current = abort;
+        setLoading(true);
+        setError(false);
+        try {
+          const response = await apiFetch(path + '/audio', {
+            headers: { 'X-API-Key': apiKey },
+            cache: 'no-store',
+            redirect: 'error',
+            signal: abort.signal,
+          });
+          const blob = await response.blob();
+          if (!response.ok || blob.type !== 'audio/wav') throw new Error('WAV');
+          if (!abort.signal.aborted) setUrl(URL.createObjectURL(blob));
+        } catch {
+          if (!abort.signal.aborted) setError(true);
+        } finally {
+          if (!abort.signal.aborted) setLoading(false);
+        }
+      }}
+    >
+      {error && t('common.error') + ' · '}
+      {loading ? t('common.loading') : t('player.play')}
+    </button>
+  );
+}
