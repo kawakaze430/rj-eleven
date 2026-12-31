@@ -2,23 +2,24 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import secrets
 import time
-from typing import Any
-
-from fastapi import APIRouter, Depends, Header, HTTPException
-from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Any, Literal
 
 from core.prod_auth_guard import (
-    AuthenticatedPrincipal,
     NO_STORE_HEADERS,
+    AuthenticatedPrincipal,
     authenticate_request,
     get_tenant_usage_total,
     record_immutable_usage,
     require_roles,
 )
+from core.studio_master import certify
+from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
 from services.prod_batch1_repo import (
     CrossTenantAccessError,
     FeatureRecord,
@@ -32,7 +33,6 @@ from services.prod_batch11_domain import (
     canonical_sha256,
     compute_audit_checksum,
     consume_rate_token,
-    evaluate_broadcast_mastering_qc,
     is_tenant_degraded,
 )
 from services.prod_batch11_repo import SqliteBatch11Repository
@@ -44,24 +44,30 @@ _REPO = SqliteBatch11Repository(FEATURE_ID)
 
 
 class BroadcastMasteringCreateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", str_strip_whitespace=True, allow_inf_nan=False
+    )
 
     standard: str = Field(default="ACX", pattern=r"^(ACX|EBU_R128)$")
-    rms_db: float = Field(default=-20.5, ge=-60.0, le=0.0)
-    lufs: float = Field(default=-16.0, ge=-60.0, le=0.0)
-    peak_db: float = Field(default=-3.2, ge=-60.0, le=0.0)
-    noise_floor_db: float = Field(default=-65.0, ge=-120.0, le=0.0)
-    whisper_wer_pct: float = Field(default=1.1, ge=0.0, le=100.0)
+    audio_b64: str = Field(min_length=64, max_length=16_000_000)
+    reference_text: str = Field(min_length=1, max_length=12000)
+    target_lufs: Literal[-16, -23] = -23
 
 
 class BroadcastMasteringUpdateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", str_strip_whitespace=True, allow_inf_nan=False
+    )
 
     expected_version: int = Field(..., ge=1)
-    status: str = Field(default="certified", pattern=r"^(qc_passed|certified|distributed|degraded_fallback|archived)$")
+    status: str = Field(
+        default="certified", pattern=r"^(certified|distributed|archived)$"
+    )
 
 
-def _serialize(rec: FeatureRecord, *, event: dict[str, Any] | None = None) -> dict[str, Any]:
+def _serialize(
+    rec: FeatureRecord, *, event: dict[str, Any] | None = None
+) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": rec.id,
         "feature_id": FEATURE_ID,
@@ -72,7 +78,7 @@ def _serialize(rec: FeatureRecord, *, event: dict[str, Any] | None = None) -> di
         "standard": str(rec.extras["standard"]),
         "qc_passed": bool(rec.extras["qc_passed"]),
         "master_sha256": str(rec.extras["master_sha256"]),
-        "payload": rec.payload,
+        "payload": {k: v for k, v in rec.payload.items() if k != "audio_b64"},
         "audit_checksum": rec.audit_checksum,
         "degraded_fallback": rec.degraded_fallback,
         "latency_ms": rec.latency_ms,
@@ -84,12 +90,37 @@ def _serialize(rec: FeatureRecord, *, event: dict[str, Any] | None = None) -> di
         out["cloudevent"] = event
     if rec.degraded_fallback:
         out["resilience"] = build_ses2_fallback_envelope(
-            "R02", rec.id, "Whisper QC cluster degraded; deterministic ACX/EBU loudnorm verifier active"
+            "R02",
+            rec.id,
+            "Primary pool degraded. Result from configured secondary worker.",
         )
     return out
 
 
 def _register_routes(router: APIRouter) -> None:
+    @router.get("/{record_id}/audio")
+    def audio(
+        record_id: str,
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+    ):
+        require_roles(principal, {"viewer"})
+        try:
+            record = _REPO.get(principal.tenant_id, record_id)
+        except (RecordNotFoundError, CrossTenantAccessError) as exc:
+            raise HTTPException(
+                404, "Audio not found", headers=NO_STORE_HEADERS
+            ) from exc
+        encoded = record.payload.get("audio_b64")
+        if not encoded:
+            raise HTTPException(404, "Audio not available", headers=NO_STORE_HEADERS)
+        data = base64.b64decode(encoded, validate=True)
+        chunks = (data[i : i + 65536] for i in range(0, len(data), 65536))
+        return StreamingResponse(
+            chunks,
+            media_type="audio/wav",
+            headers={**NO_STORE_HEADERS, "Content-Length": str(len(data))},
+        )
+
     @router.post("")
     def create_broadcast_mastering(
         body: BroadcastMasteringCreateRequest,
@@ -97,23 +128,44 @@ def _register_routes(router: APIRouter) -> None:
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     ):
         require_roles(principal, {"member"})
+        idem = (idempotency_key or "").strip()
+        if not idem or len(idem) > 256:
+            raise HTTPException(
+                422, "Invalid Idempotency-Key", headers=NO_STORE_HEADERS
+            )
+        req_hash = canonical_sha256(body.model_dump())
+        try:
+            prior = _REPO.replay(principal.tenant_id, idem, req_hash)
+        except IdempotencyConflictError as exc:
+            raise HTTPException(
+                409, "Idempotency conflict", headers=NO_STORE_HEADERS
+            ) from exc
+        if prior is not None:
+            return JSONResponse(content=_serialize(prior), headers=NO_STORE_HEADERS)
         allowed, retry_after = consume_rate_token(principal.tenant_id, FEATURE_ID)
         if not allowed:
             raise HTTPException(
                 status_code=429,
-                detail={"code": "RATE_LIMITED", "message": "Tenant rate limit exceeded"},
+                detail={
+                    "code": "RATE_LIMITED",
+                    "message": "Tenant rate limit exceeded",
+                },
                 headers={"Retry-After": str(retry_after), **NO_STORE_HEADERS},
             )
         t0 = time.perf_counter()
+        degraded = is_tenant_degraded(principal.tenant_id)
         try:
-            qc_passed, checks, master_sha = evaluate_broadcast_mastering_qc(
+            payload, master_sha = certify(
+                principal.tenant_id,
+                idem,
+                body.audio_b64,
+                body.reference_text,
                 body.standard,
-                body.rms_db,
-                body.lufs,
-                body.peak_db,
-                body.noise_floor_db,
-                body.whisper_wer_pct,
+                body.target_lufs,
+                degraded,
             )
+            checks = payload["checks"]
+            qc_passed = True
         except ValueError as exc:
             raise HTTPException(
                 status_code=422,
@@ -122,15 +174,14 @@ def _register_routes(router: APIRouter) -> None:
             ) from exc
 
         degraded = is_tenant_degraded(principal.tenant_id)
-        idem = (idempotency_key or "").strip() or f"auto-{secrets.token_hex(8)}"
-        req_hash = canonical_sha256(body.model_dump())
         record_id = f"r02_f53_{secrets.token_hex(8)}"
-        payload = {"standard": body.standard, "checks": checks}
         status_val = "degraded_fallback" if degraded else "qc_passed"
-        checksum = compute_audit_checksum(principal.tenant_id, FEATURE_ID, record_id, 1, payload)
+        checksum = compute_audit_checksum(
+            principal.tenant_id, FEATURE_ID, record_id, 1, payload
+        )
         latency_ms = (time.perf_counter() - t0) * 1000.0
         try:
-            rec, created = _REPO.create(
+            result = _REPO.create(
                 record_id=record_id,
                 tenant_id=principal.tenant_id,
                 idempotency_key=idem,
@@ -154,16 +205,27 @@ def _register_routes(router: APIRouter) -> None:
                 headers=NO_STORE_HEADERS,
             ) from exc
 
-        if created:
-            record_immutable_usage(principal.tenant_id, FEATURE_ID, principal.actor_id, "create", units=1)
+        rec, created = result.record, result.created
+        if result.created:
+            record_immutable_usage(
+                principal.tenant_id, FEATURE_ID, principal.actor_id, "create", units=1
+            )
         event = build_cloudevent(
             event_type=EVENT_TYPE,
             source=EVENT_SOURCE,
             subject=rec.id,
             tenant_id=principal.tenant_id,
-            data={"record_id": rec.id, "standard": body.standard, "qc_passed": qc_passed},
+            data={
+                "record_id": rec.id,
+                "standard": body.standard,
+                "qc_passed": qc_passed,
+            },
         )
-        return JSONResponse(status_code=201 if created else 200, content=_serialize(rec, event=event), headers=NO_STORE_HEADERS)
+        return JSONResponse(
+            status_code=201 if created else 200,
+            content=_serialize(rec, event=event),
+            headers=NO_STORE_HEADERS,
+        )
 
     @router.get("")
     def list_broadcast_masterings(
@@ -171,18 +233,42 @@ def _register_routes(router: APIRouter) -> None:
         offset: int = 0,
         principal: AuthenticatedPrincipal = Depends(authenticate_request),
     ):
-        items = [_serialize(r) for r in _REPO.list_records(principal.tenant_id, limit=min(max(limit, 1), 100), offset=max(offset, 0))]
-        return JSONResponse(status_code=200, content={"items": items, "count": len(items)}, headers=NO_STORE_HEADERS)
+        items = [
+            _serialize(r)
+            for r in _REPO.list_records(
+                principal.tenant_id,
+                limit=min(max(limit, 1), 100),
+                offset=max(offset, 0),
+            )
+        ]
+        return JSONResponse(
+            status_code=200,
+            content={"items": items, "count": len(items)},
+            headers=NO_STORE_HEADERS,
+        )
 
     @router.get("/{record_id}")
-    def get_broadcast_mastering(record_id: str, principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+    def get_broadcast_mastering(
+        record_id: str,
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+    ):
         try:
             rec = _REPO.get(principal.tenant_id, record_id)
         except RecordNotFoundError as exc:
-            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         except CrossTenantAccessError as exc:
-            raise HTTPException(status_code=403, detail={"code": "CROSS_TENANT_FORBIDDEN", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
-        return JSONResponse(status_code=200, content=_serialize(rec), headers=NO_STORE_HEADERS)
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "CROSS_TENANT_FORBIDDEN", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
+        return JSONResponse(
+            status_code=200, content=_serialize(rec), headers=NO_STORE_HEADERS
+        )
 
     @router.put("/{record_id}")
     def update_broadcast_mastering(
@@ -194,8 +280,28 @@ def _register_routes(router: APIRouter) -> None:
         t0 = time.perf_counter()
         try:
             current = _REPO.get(principal.tenant_id, record_id)
+            if not current.payload.get("audio_b64") or not current.extras["qc_passed"]:
+                raise HTTPException(
+                    409, "Verified master required", headers=NO_STORE_HEADERS
+                )
+            allowed_states = {
+                "qc_passed": {"certified", "archived"},
+                "degraded_fallback": {"certified", "archived"},
+                "certified": {"distributed", "archived"},
+                "distributed": {"archived"},
+            }
+            if body.status not in allowed_states.get(current.status, set()):
+                raise HTTPException(
+                    409, "Invalid mastering transition", headers=NO_STORE_HEADERS
+                )
             next_payload = {**current.payload, "status": body.status}
-            checksum = compute_audit_checksum(principal.tenant_id, FEATURE_ID, record_id, current.version + 1, next_payload)
+            checksum = compute_audit_checksum(
+                principal.tenant_id,
+                FEATURE_ID,
+                record_id,
+                current.version + 1,
+                next_payload,
+            )
             rec = _REPO.update(
                 tenant_id=principal.tenant_id,
                 record_id=record_id,
@@ -206,46 +312,92 @@ def _register_routes(router: APIRouter) -> None:
                 latency_ms=(time.perf_counter() - t0) * 1000.0,
             )
         except RecordNotFoundError as exc:
-            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         except CrossTenantAccessError as exc:
-            raise HTTPException(status_code=403, detail={"code": "CROSS_TENANT_FORBIDDEN", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "CROSS_TENANT_FORBIDDEN", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         except OptimisticLockError as exc:
-            raise HTTPException(status_code=409, detail={"code": "VERSION_CONFLICT", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
-        record_immutable_usage(principal.tenant_id, FEATURE_ID, principal.actor_id, "update", units=1)
-        return JSONResponse(status_code=200, content=_serialize(rec), headers=NO_STORE_HEADERS)
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "VERSION_CONFLICT", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
+        record_immutable_usage(
+            principal.tenant_id, FEATURE_ID, principal.actor_id, "update", units=1
+        )
+        return JSONResponse(
+            status_code=200, content=_serialize(rec), headers=NO_STORE_HEADERS
+        )
 
     @router.delete("/{record_id}")
-    def delete_broadcast_mastering(record_id: str, principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+    def delete_broadcast_mastering(
+        record_id: str,
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+    ):
         require_roles(principal, {"member"})
         try:
             rec = _REPO.soft_delete(principal.tenant_id, record_id)
         except RecordNotFoundError as exc:
-            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         except CrossTenantAccessError as exc:
-            raise HTTPException(status_code=403, detail={"code": "CROSS_TENANT_FORBIDDEN", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "CROSS_TENANT_FORBIDDEN", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         return JSONResponse(
             status_code=200,
-            content={"deleted": True, "id": rec.id, "usage_total": get_tenant_usage_total(principal.tenant_id, FEATURE_ID)},
+            content={
+                "deleted": True,
+                "id": rec.id,
+                "usage_total": get_tenant_usage_total(principal.tenant_id, FEATURE_ID),
+            },
             headers=NO_STORE_HEADERS,
         )
 
     @router.get("/{record_id}/stream")
-    def stream_broadcast_mastering(record_id: str, principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+    def stream_broadcast_mastering(
+        record_id: str,
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+    ):
         try:
             rec = _REPO.get(principal.tenant_id, record_id)
         except RecordNotFoundError as exc:
-            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         except CrossTenantAccessError as exc:
-            raise HTTPException(status_code=403, detail={"code": "CROSS_TENANT_FORBIDDEN", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "CROSS_TENANT_FORBIDDEN", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
 
         def _gen():
             yield f"event: progress\ndata: {json.dumps({'id': rec.id, 'stage': 'acx_ebu_loudnorm', 'pct': 70})}\n\n"
             yield f"event: completed\ndata: {json.dumps({'id': rec.id, 'status': rec.status, 'qc_passed': bool(rec.extras['qc_passed'])})}\n\n"
 
-        return StreamingResponse(_gen(), media_type="text/event-stream", headers=NO_STORE_HEADERS)
+        return StreamingResponse(
+            _gen(), media_type="text/event-stream", headers=NO_STORE_HEADERS
+        )
 
 
-router = APIRouter(prefix="/api/v2/rj_eleven/broadcast-mastering", tags=["R02-F53 Broadcast Mastering"])
+router = APIRouter(
+    prefix="/api/v2/rj_eleven/broadcast-mastering", tags=["R02-F53 Broadcast Mastering"]
+)
 alias_router = APIRouter(
     prefix="/api/v2/rj_eleven/acx-audible-broadcast-mastering-qc-gate",
     tags=["R02-F53 Broadcast Mastering"],
