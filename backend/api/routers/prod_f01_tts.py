@@ -6,24 +6,25 @@ Mounted at both `/api/v2/rj_eleven/tts` and exact roadmap slug alias
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import base64
 import json
 import secrets
 import time
+from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException
-from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
-
 from core.prod_auth_guard import (
-    AuthenticatedPrincipal,
     NO_STORE_HEADERS,
+    AuthenticatedPrincipal,
     authenticate_request,
     get_tenant_usage_total,
     record_immutable_usage,
     require_roles,
 )
+from core.studio_render import render
+from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
 from services.prod_batch1_domain import (
     build_cloudevent,
     build_ses2_fallback_envelope,
@@ -49,28 +50,48 @@ _REPO = SqliteBatch1Repository(FEATURE_ID)
 
 
 class TtsCreateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", str_strip_whitespace=True, allow_inf_nan=False
+    )
 
     text: str = Field(..., min_length=1, max_length=10000)
-    language_code: str = Field(..., min_length=2, max_length=16, pattern=r"^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$")
+    language_code: str = Field(
+        ...,
+        min_length=2,
+        max_length=16,
+        pattern=r"^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$",
+    )
     voice_profile_id: str = Field(..., min_length=1, max_length=128)
     sample_rate_hz: int = Field(default=24000, ge=8000, le=48000)
-    pipeline_stages: list[str] = Field(default_factory=lambda: ["normalize", "g2p", "vocode"])
+    pipeline_stages: list[str] = Field(
+        min_length=1,
+        max_length=32,
+        default_factory=lambda: ["normalize", "g2p", "vocode"],
+    )
     pipeline_edges: list[tuple[str, str]] = Field(
-        default_factory=lambda: [("normalize", "g2p"), ("g2p", "vocode")]
+        max_length=128,
+        default_factory=lambda: [("normalize", "g2p"), ("g2p", "vocode")],
     )
 
 
 class TtsUpdateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", str_strip_whitespace=True, allow_inf_nan=False
+    )
 
     expected_version: int = Field(..., ge=1)
     text: str = Field(..., min_length=1, max_length=10000)
-    language_code: str = Field(..., min_length=2, max_length=16, pattern=r"^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$")
-    status: str = Field(default="synthesized", pattern=r"^(queued|synthesized|degraded_fallback)$")
+    language_code: str = Field(
+        ...,
+        min_length=2,
+        max_length=16,
+        pattern=r"^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$",
+    )
 
 
-def _serialize(rec: FeatureRecord, *, event: dict[str, Any] | None = None) -> dict[str, Any]:
+def _serialize(
+    rec: FeatureRecord, *, event: dict[str, Any] | None = None
+) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": rec.id,
         "feature_id": FEATURE_ID,
@@ -78,7 +99,7 @@ def _serialize(rec: FeatureRecord, *, event: dict[str, Any] | None = None) -> di
         "idempotency_key": rec.idempotency_key,
         "status": rec.status,
         "version": rec.version,
-        "payload": rec.payload,
+        "payload": {k: v for k, v in rec.payload.items() if k != "audio_b64"},
         "audit_checksum": rec.audit_checksum,
         "degraded_fallback": rec.degraded_fallback,
         "latency_ms": rec.latency_ms,
@@ -90,12 +111,37 @@ def _serialize(rec: FeatureRecord, *, event: dict[str, Any] | None = None) -> di
         out["cloudevent"] = event
     if rec.degraded_fallback:
         out["resilience"] = build_ses2_fallback_envelope(
-            "OWN09", rec.id, "Primary OmniVoice pool degraded; deterministic CPU synthesis fallback active"
+            "OWN09",
+            rec.id,
+            "Primary pool degraded. Result from configured secondary worker.",
         )
     return out
 
 
 def _register_routes(router: APIRouter) -> None:
+    @router.get("/{record_id}/audio")
+    def audio(
+        record_id: str,
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+    ):
+        require_roles(principal, {"viewer"})
+        try:
+            record = _REPO.get(principal.tenant_id, record_id)
+        except (RecordNotFoundError, CrossTenantAccessError) as exc:
+            raise HTTPException(
+                404, "Audio not found", headers=NO_STORE_HEADERS
+            ) from exc
+        encoded = record.payload.get("audio_b64")
+        if not encoded:
+            raise HTTPException(404, "Audio not available", headers=NO_STORE_HEADERS)
+        data = base64.b64decode(encoded, validate=True)
+        chunks = (data[i : i + 65536] for i in range(0, len(data), 65536))
+        return StreamingResponse(
+            chunks,
+            media_type="audio/wav",
+            headers={**NO_STORE_HEADERS, "Content-Length": str(len(data))},
+        )
+
     @router.post("")
     def create_tts(
         body: TtsCreateRequest,
@@ -103,6 +149,20 @@ def _register_routes(router: APIRouter) -> None:
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     ):
         require_roles(principal, {"member"})
+        idem = (idempotency_key or "").strip()
+        if not idem or len(idem) > 256:
+            raise HTTPException(
+                422, "Invalid Idempotency-Key", headers=NO_STORE_HEADERS
+            )
+        req_hash = canonical_sha256(body.model_dump())
+        try:
+            prior = _REPO.replay(principal.tenant_id, idem, req_hash)
+        except IdempotencyConflictError as exc:
+            raise HTTPException(
+                409, "Idempotency conflict", headers=NO_STORE_HEADERS
+            ) from exc
+        if prior is not None:
+            return JSONResponse(content=_serialize(prior), headers=NO_STORE_HEADERS)
         allowed, retry_after = consume_rate_token(principal.tenant_id, FEATURE_ID)
         if not allowed:
             raise HTTPException(
@@ -113,6 +173,10 @@ def _register_routes(router: APIRouter) -> None:
 
         t0 = time.perf_counter()
         try:
+            if len(set(body.pipeline_stages)) != len(body.pipeline_stages) or not all(
+                body.pipeline_stages
+            ):
+                raise ValueError("Expected nonempty, distinct stages")
             topo_order = validate_dag_kahn(body.pipeline_stages, body.pipeline_edges)
         except ValueError as exc:
             raise HTTPException(
@@ -121,7 +185,6 @@ def _register_routes(router: APIRouter) -> None:
                 headers=NO_STORE_HEADERS,
             ) from exc
 
-        idem = (idempotency_key or "").strip() or f"auto_{secrets.token_hex(8)}"
         degraded = is_tenant_degraded(principal.tenant_id)
         status = "degraded_fallback" if degraded else "synthesized"
         record_id = f"r02_f01_{secrets.token_hex(8)}"
@@ -133,8 +196,10 @@ def _register_routes(router: APIRouter) -> None:
             "execution_order": topo_order,
             "char_count": len(body.text),
         }
-        req_hash = canonical_sha256(body.model_dump())
-        checksum = compute_audit_checksum(principal.tenant_id, FEATURE_ID, record_id, 1, payload)
+        payload.update(render(FEATURE_ID, principal.tenant_id, idem, payload, degraded))
+        checksum = compute_audit_checksum(
+            principal.tenant_id, FEATURE_ID, record_id, 1, payload
+        )
         latency_ms = (time.perf_counter() - t0) * 1000.0
         now = datetime.now(timezone.utc).isoformat()
         child_rows = [
@@ -155,7 +220,7 @@ def _register_routes(router: APIRouter) -> None:
             for stage in topo_order
         ]
         try:
-            rec, created = _REPO.create(
+            result = _REPO.create(
                 tenant_id=principal.tenant_id,
                 idempotency_key=idem,
                 request_hash=req_hash,
@@ -174,36 +239,70 @@ def _register_routes(router: APIRouter) -> None:
                 headers=NO_STORE_HEADERS,
             ) from exc
 
-        if created:
-            record_immutable_usage(principal.tenant_id, FEATURE_ID, principal.actor_id, "create", units=1)
+        rec, created = result.record, result.created
+        if result.created:
+            record_immutable_usage(
+                principal.tenant_id, FEATURE_ID, principal.actor_id, "create", units=1
+            )
 
         evt = build_cloudevent(
             EVENT_TYPE,
             EVENT_SOURCE,
             principal.tenant_id,
             rec.id,
-            {"id": rec.id, "status": rec.status, "version": rec.version, "language_code": payload["language_code"]},
+            {
+                "id": rec.id,
+                "status": rec.status,
+                "version": rec.version,
+                "language_code": payload["language_code"],
+            },
         )
-        return JSONResponse(status_code=201 if created else 200, content=_serialize(rec, event=evt), headers=NO_STORE_HEADERS)
+        return JSONResponse(
+            status_code=201 if created else 200,
+            content=_serialize(rec, event=evt),
+            headers=NO_STORE_HEADERS,
+        )
 
     @router.get("")
-    def list_tts(principal: AuthenticatedPrincipal = Depends(authenticate_request), limit: int = 50):
+    def list_tts(
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+        limit: int = 50,
+    ):
         require_roles(principal, {"viewer"})
-        items = [_serialize(r) for r in _REPO.list_for_tenant(principal.tenant_id, limit=limit)]
+        items = [
+            _serialize(r)
+            for r in _REPO.list_for_tenant(principal.tenant_id, limit=limit)
+        ]
         return JSONResponse(
-            content={"feature_id": FEATURE_ID, "tenant_id": principal.tenant_id, "items": items, "count": len(items)},
+            content={
+                "feature_id": FEATURE_ID,
+                "tenant_id": principal.tenant_id,
+                "items": items,
+                "count": len(items),
+            },
             headers=NO_STORE_HEADERS,
         )
 
     @router.get("/{record_id}")
-    def get_tts(record_id: str, principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+    def get_tts(
+        record_id: str,
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+    ):
         require_roles(principal, {"viewer"})
         try:
             rec = _REPO.get(principal.tenant_id, record_id)
         except RecordNotFoundError as exc:
-            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         except CrossTenantAccessError as exc:
-            raise HTTPException(status_code=403, detail={"code": "TENANT_MISMATCH", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "TENANT_MISMATCH", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         return JSONResponse(content=_serialize(rec), headers=NO_STORE_HEADERS)
 
     @router.put("/{record_id}")
@@ -217,9 +316,17 @@ def _register_routes(router: APIRouter) -> None:
         try:
             current = _REPO.get(principal.tenant_id, record_id)
         except RecordNotFoundError as exc:
-            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         except CrossTenantAccessError as exc:
-            raise HTTPException(status_code=403, detail={"code": "TENANT_MISMATCH", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "TENANT_MISMATCH", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
 
         updated_payload = {
             **current.payload,
@@ -227,6 +334,18 @@ def _register_routes(router: APIRouter) -> None:
             "language_code": body.language_code.lower(),
             "char_count": len(body.text),
         }
+        if current.version != body.expected_version:
+            raise HTTPException(409, "Version conflict", headers=NO_STORE_HEADERS)
+        degraded = is_tenant_degraded(principal.tenant_id)
+        settings = {
+            k: v
+            for k, v in updated_payload.items()
+            if k not in {"audio_b64", "audio_sha256", "duration_ms"}
+        }
+        update_key = canonical_sha256([record_id, current.version, settings])
+        updated_payload.update(
+            render(FEATURE_ID, principal.tenant_id, update_key, settings, degraded)
+        )
         next_version = current.version + 1
         checksum = compute_audit_checksum(
             principal.tenant_id,
@@ -242,38 +361,66 @@ def _register_routes(router: APIRouter) -> None:
                 tenant_id=principal.tenant_id,
                 record_id=record_id,
                 expected_version=body.expected_version,
-                status=body.status,
+                status="degraded_fallback" if degraded else "synthesized",
                 payload=updated_payload,
                 audit_checksum=checksum,
-                degraded_fallback=is_tenant_degraded(principal.tenant_id),
+                degraded_fallback=degraded,
                 latency_ms=latency_ms,
             )
         except OptimisticLockError as exc:
-            raise HTTPException(status_code=409, detail={"code": "VERSION_CONFLICT", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
-        record_immutable_usage(principal.tenant_id, FEATURE_ID, principal.actor_id, "update", units=1)
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "VERSION_CONFLICT", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
+        record_immutable_usage(
+            principal.tenant_id, FEATURE_ID, principal.actor_id, "update", units=1
+        )
         return JSONResponse(content=_serialize(rec), headers=NO_STORE_HEADERS)
 
     @router.delete("/{record_id}")
-    def delete_tts(record_id: str, principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+    def delete_tts(
+        record_id: str,
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+    ):
         require_roles(principal, {"operator"})
         try:
             result = _REPO.soft_delete_cascade(principal.tenant_id, record_id)
         except RecordNotFoundError as exc:
-            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         except CrossTenantAccessError as exc:
-            raise HTTPException(status_code=403, detail={"code": "TENANT_MISMATCH", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "TENANT_MISMATCH", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         result["usage_total"] = get_tenant_usage_total(principal.tenant_id, FEATURE_ID)
         return JSONResponse(content=result, headers=NO_STORE_HEADERS)
 
     @router.get("/{record_id}/events")
-    def stream_tts_events(record_id: str, principal: AuthenticatedPrincipal = Depends(authenticate_request)):
+    def stream_tts_events(
+        record_id: str,
+        principal: AuthenticatedPrincipal = Depends(authenticate_request),
+    ):
         require_roles(principal, {"viewer"})
         try:
             rec = _REPO.get(principal.tenant_id, record_id)
         except RecordNotFoundError as exc:
-            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
         except CrossTenantAccessError as exc:
-            raise HTTPException(status_code=403, detail={"code": "TENANT_MISMATCH", "message": str(exc)}, headers=NO_STORE_HEADERS) from exc
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "TENANT_MISMATCH", "message": str(exc)},
+                headers=NO_STORE_HEADERS,
+            ) from exc
 
         def _gen():
             stages = rec.payload.get("execution_order", ["normalize", "g2p", "vocode"])
@@ -283,14 +430,22 @@ def _register_routes(router: APIRouter) -> None:
                     EVENT_SOURCE,
                     principal.tenant_id,
                     rec.id,
-                    {"stage": stage, "progress_pct": int(idx * 100 / max(1, len(stages))), "version": rec.version},
+                    {
+                        "stage": stage,
+                        "progress_pct": int(idx * 100 / max(1, len(stages))),
+                        "version": rec.version,
+                    },
                 )
                 yield f"event: {EVENT_TYPE}\ndata: {json.dumps(evt)}\n\n"
 
-        return StreamingResponse(_gen(), media_type="text/event-stream", headers=NO_STORE_HEADERS)
+        return StreamingResponse(
+            _gen(), media_type="text/event-stream", headers=NO_STORE_HEADERS
+        )
 
 
 router = APIRouter(prefix="/api/v2/rj_eleven/tts", tags=["prod-r02-f01-tts"])
-alias_router = APIRouter(prefix="/api/v2/rj_eleven/646-language-neural-tts", tags=["prod-r02-f01-tts-alias"])
+alias_router = APIRouter(
+    prefix="/api/v2/rj_eleven/646-language-neural-tts", tags=["prod-r02-f01-tts-alias"]
+)
 _register_routes(router)
 _register_routes(alias_router)
