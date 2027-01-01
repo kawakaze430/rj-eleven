@@ -221,6 +221,9 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
             )
             assert record["version"] == 1 and record["usage_total"] == 1
             assert audio not in response.text
+            catalog = client.get(alias, headers=headers).json()["items"]
+            assert len(catalog) == 1 and catalog[0]["id"] == rid
+            assert "audio_b64" not in catalog[0]["payload"]
             replay = client.post(alias, headers=headers, json=body)
             assert replay.status_code == 200 and replay.json()["id"] == rid
             changed = dict(body)
@@ -260,7 +263,33 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
                 == 409
             )
             assert len(seen) == 3
+            from core.prod_state import set_tenant_degraded
 
+            set_tenant_degraded("tenant-a", True)
+            monkeypatch.delenv(prefix + "_FALLBACK_URL", raising=False)
+            fallback_headers = headers | {"Idempotency-Key": secrets.token_hex(12)}
+            assert (
+                client.post(alias, headers=fallback_headers, json=body).status_code
+                == 503
+            )
+            assert len(seen) == 3
+            monkeypatch.setenv(
+                prefix + "_FALLBACK_URL", f"http://127.0.0.1:{server.server_port}/cpu"
+            )
+            degraded = client.post(path, headers=fallback_headers, json=body)
+            assert degraded.status_code == 201 and degraded.json()["degraded_fallback"]
+            assert (
+                client.post(alias, headers=fallback_headers, json=body).status_code
+                == 200
+            )
+            assert len(seen) == 4
+
+            with sqlite3.connect(db_file) as conn:
+                conn.execute(
+                    "UPDATE rj_eleven_core_f01_state_f01 SET payload_json=json_set(payload_json, '$.audio_b64', ?) WHERE id=?",
+                    ("QUJD", rid),
+                )
+            assert client.get(url, headers=headers).status_code == 500
             assert client.delete(f"{path}/{rid}", headers=headers).status_code == 200
             assert client.post(alias, headers=headers, json=body).status_code == 409
         finally:

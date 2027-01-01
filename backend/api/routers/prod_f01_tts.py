@@ -7,6 +7,7 @@ Mounted at both `/api/v2/rj_eleven/tts` and exact roadmap slug alias
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import secrets
 import time
@@ -134,7 +135,14 @@ def _register_routes(router: APIRouter) -> None:
         encoded = record.payload.get("audio_b64")
         if not encoded:
             raise HTTPException(404, "Audio not available", headers=NO_STORE_HEADERS)
-        data = base64.b64decode(encoded, validate=True)
+        try:
+            data = base64.b64decode(encoded, validate=True)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(500, "Corrupt audio", headers=NO_STORE_HEADERS) from exc
+        if hashlib.sha256(data).hexdigest() != record.payload.get("audio_sha256"):
+            raise HTTPException(
+                500, "Audio checksum mismatch", headers=NO_STORE_HEADERS
+            )
         chunks = (data[i : i + 65536] for i in range(0, len(data), 65536))
         return StreamingResponse(
             chunks,
@@ -271,7 +279,9 @@ def _register_routes(router: APIRouter) -> None:
         require_roles(principal, {"viewer"})
         items = [
             _serialize(r)
-            for r in _REPO.list_for_tenant(principal.tenant_id, limit=limit)
+            for r in _REPO.list_records(
+                principal.tenant_id, limit=limit, include_audio=False
+            )
         ]
         return JSONResponse(
             content={
