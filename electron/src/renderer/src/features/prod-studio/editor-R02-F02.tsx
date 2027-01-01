@@ -89,9 +89,8 @@ export default function ReferenceRecorder({ patch }: EditorProps) {
         if (epoch.current !== id) return;
         if (timer.current) clearTimeout(timer.current);
         setState('busy');
-        let context: AudioContext | undefined;
         try {
-          context = new AudioContext({ sampleRate: 24000 });
+          const context = new OfflineAudioContext(1, 1, 24000);
           const buffer = await context.decodeAudioData(await new Blob(chunks).arrayBuffer());
           const audio = referenceWav(
             buffer.getChannelData(0).subarray(0, context.sampleRate * 30),
@@ -106,8 +105,6 @@ export default function ReferenceRecorder({ patch }: EditorProps) {
           setState('idle');
         } catch {
           if (epoch.current === id) setState('error');
-        } finally {
-          await context?.close();
         }
       };
       device.start();
