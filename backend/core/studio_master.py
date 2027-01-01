@@ -4,11 +4,14 @@ import base64
 import hashlib
 import io
 import math
+import os
 import re
+import shutil
 import subprocess
 import wave
 from typing import Any
 
+import imageio_ffmpeg
 import numpy as np
 from fastapi import HTTPException
 from pydantic import Field
@@ -45,9 +48,10 @@ def wer(reference: str, transcript: str) -> float:
 
 def integrated_loudness(pcm: bytes, rate: int) -> float:
     try:
+        binary = shutil.which("ffmpeg") or imageio_ffmpeg.get_ffmpeg_exe()
         result = subprocess.run(
             [
-                "ffmpeg",
+                binary,
                 "-hide_banner",
                 "-nostdin",
                 "-f",
@@ -69,7 +73,7 @@ def integrated_loudness(pcm: bytes, rate: int) -> float:
             timeout=15,
             capture_output=True,
         )
-    except (OSError, subprocess.SubprocessError) as exc:
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         raise HTTPException(
             503, "EBU R128 measurement unavailable", headers=NO_STORE_HEADERS
         ) from exc
@@ -85,11 +89,21 @@ def _db(amplitude: float) -> float:
     return 20 * math.log10(max(amplitude, 1e-6))
 
 
+class RepairRequired(ValueError):
+    """A signal-quality failure that a fresh sentence render can address."""
+
+
+class RepairedAudio(WorkerResult):
+    audio_b64: str = Field(min_length=64, max_length=16_000_000)
+
+
 def master(audio: str, standard: str, target: int) -> tuple[bytes, dict[str, float]]:
     rate, pcm = decode_pcm(audio, seconds=120)
     samples = np.frombuffer(pcm, dtype="<i2").astype(np.float64) / 32768
     if len(samples) < rate:
         raise ValueError("Provide at least one second of audio")
+    if np.any((samples <= -1) | (samples >= 32767 / 32768)):
+        raise RepairRequired("Clipped source audio")
     gain_db = (
         -20.5 - _db(float(np.sqrt(np.mean(samples**2))))
         if standard == "ACX"
@@ -97,7 +111,7 @@ def master(audio: str, standard: str, target: int) -> tuple[bytes, dict[str, flo
     )
     samples *= 10 ** (gain_db / 20)
     if np.max(np.abs(samples)) >= 1:
-        raise ValueError("Mastering would clip the waveform")
+        raise RepairRequired("Mastering would clip the waveform")
     frames = np.rint(samples * 32768).clip(-32768, 32767).astype("<i2").tobytes()
     samples = np.frombuffer(frames, dtype="<i2").astype(np.float64) / 32768
     window = rate // 10
@@ -128,17 +142,67 @@ def certify(
     target: int,
     degraded: bool,
 ) -> tuple[dict[str, Any], str]:
-    data, metrics = master(audio, standard, target)
-    encoded = base64.b64encode(data).decode("ascii")
-    result = invoke(
-        "R02-F53", tenant, key, {"audio_b64": encoded}, Transcription, fallback=degraded
-    )
-    score = wer(reference, result.transcript)
-    _, checks, _ = evaluate_broadcast_mastering_qc(
-        standard, whisper_wer_pct=score, **metrics
-    )
-    return {
-        "standard": standard,
-        "checks": checks,
-        "audio_b64": encoded,
-    }, hashlib.sha256(data).hexdigest()
+    if not 1 <= len(re.findall(r"\w+", reference)) <= 1500:
+        raise ValueError("Expected 1–1500 reference words")
+    for attempt in range(4):
+        try:
+            data, metrics = master(audio, standard, target)
+        except RepairRequired as exc:
+            reason = str(exc)
+            transcript = ""
+        else:
+            encoded = base64.b64encode(data).decode("ascii")
+            result = invoke(
+                "R02-F53",
+                tenant,
+                f"{key}:qc:{attempt}",
+                {"audio_b64": encoded},
+                Transcription,
+                fallback=degraded,
+            )
+            transcript = result.transcript
+            score = wer(reference, transcript)
+            if score < 2.5:
+                _, checks, _ = evaluate_broadcast_mastering_qc(
+                    standard, whisper_wer_pct=score, **metrics
+                )
+                return {
+                    "standard": standard,
+                    "checks": checks,
+                    "audio_b64": encoded,
+                    "repair_attempts": attempt,
+                }, hashlib.sha256(data).hexdigest()
+            reason = "Word error rate exceeds the mastering limit"
+        if attempt == 3 or not os.getenv("RJ_ELEVEN_F53REPAIR_URL"):
+            raise ValueError(reason)
+        repaired = invoke(
+            "R02-F53REPAIR",
+            tenant,
+            f"{key}:repair:{attempt + 1}",
+            {
+                "audio_b64": audio,
+                "reference_text": reference,
+                "transcript": transcript,
+                "reason": reason,
+                "attempt": attempt + 1,
+            },
+            RepairedAudio,
+        )
+        rate, pcm = decode_pcm(repaired.audio_b64, seconds=120, status=502)
+        audio = _marked_wav(rate, pcm)
+    raise RuntimeError("Invalid mastering attempt count")
+
+
+def _marked_wav(rate: int, pcm: bytes) -> str:
+    """Mark regenerated speech before measuring and transcribing the final bytes."""
+    import torch
+    from services.watermark import mark_synthetic
+
+    samples = torch.frombuffer(bytearray(pcm), dtype=torch.int16).float() / 32768
+    signal = mark_synthetic(samples, rate, context="R02-F53")
+    data = (signal * 32768).round().clamp(-32768, 32767).short().cpu().numpy().tobytes()
+    stream = io.BytesIO()
+    with wave.open(stream, "wb") as output:
+        output.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+        output.writeframes(data)
+    return base64.b64encode(stream.getvalue()).decode("ascii")

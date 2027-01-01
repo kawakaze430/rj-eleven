@@ -13,3 +13,7 @@ Submit a mono PCM16 WAV as audio_b64 (8–48 kHz, 1–120 seconds) and reference
 ## Deployment and recovery
 
 Use the existing Foundation schema through migration 0037. No table changes are required. Back up the database before deploying both the API and updated client. Test creation, alias replay, a rejected request, event resume and deletion using isolated credentials. On rollback disable new requests, stop workers and restore the previous client and API together. Preserve the database and encryption keys for existing records. Soft deletion is not physical erasure.
+
+## Sentence repair
+
+Set RJ_ELEVEN_F53REPAIR_URL and RJ_ELEVEN_F53REPAIR_TOKEN only for a worker authorized to regenerate the speaker. This endpoint receives the current WAV, reference_text, transcript (empty for clipped input), reason and one-based attempt. Return the full corrected WAV as audio_b64 and request_sha256. Replace only affected sentences. The service marks the replacement, normalizes it and rechecks the result through the separate blind transcription endpoint. At most three repairs are allowed. A missing repair endpoint, a bad response or failed final checks cannot produce a certification or a charge. FFmpeg resolves from the system path or the installed imageio-ffmpeg package.

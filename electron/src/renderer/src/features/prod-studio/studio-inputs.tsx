@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { createObjectUrl, revokeObjectUrl } from '@/lib/audio/object-url';
 import { apiFetch } from '@/lib/api/client';
 
 interface Control {
@@ -24,15 +25,21 @@ export function StudioInputs({
   draft,
   change,
   operation,
+  recent,
 }: {
   feature: string;
   draft: string;
   change: (value: string) => void;
   operation: string;
+  recent: ReadonlyArray<{ payload: unknown }>;
 }) {
   const { t } = useTranslation();
   const [badFile, setBadFile] = useState(false);
   const active = useRef<FileReader | null>(null);
+  const latest = useRef(draft);
+  useEffect(() => {
+    latest.current = draft;
+  }, [draft]);
   useEffect(() => () => active.current?.abort(), []);
   const config = panel(feature);
   if (!config) return null;
@@ -54,6 +61,16 @@ export function StudioInputs({
       {config.fields.map(({ name, label, kind, min, max, step, initial, choices }) => {
         const value = values[name] ?? initial ?? '';
         const caption = label ? t(label) : name;
+        const suggestions = new Set<string>();
+        if (name === 'voice_profile_id' || name === 'language_code') {
+          for (const item of recent) {
+            const payload = item.payload;
+            if (payload && typeof payload === 'object' && name in payload) {
+              const option = (payload as Record<string, unknown>)[name];
+              if (typeof option === 'string' && option) suggestions.add(option);
+            }
+          }
+        }
         if (kind === 'file')
           return (
             <label key={name} className="col-span-full">
@@ -81,7 +98,14 @@ export function StudioInputs({
                   reader.onload = () => {
                     if (typeof reader.result !== 'string') return;
                     const encoded = reader.result.split(',')[1];
-                    patch({ [name]: encoded });
+                    try {
+                      const current = JSON.parse(latest.current);
+                      if (!current || typeof current !== 'object' || Array.isArray(current))
+                        throw new Error('JSON');
+                      change(JSON.stringify({ ...current, [name]: encoded }, null, 2));
+                    } catch {
+                      setBadFile(true);
+                    }
                   };
                   reader.readAsDataURL(file);
                 }}
@@ -163,6 +187,7 @@ export function StudioInputs({
             ) : (
               <input
                 className={style}
+                list={suggestions.size ? operation + '-' + name : undefined}
                 type={kind ?? 'text'}
                 value={String(value)}
                 min={min}
@@ -170,6 +195,13 @@ export function StudioInputs({
                 step={step}
                 onChange={(e) => patch({ [name]: kind ? e.target.valueAsNumber : e.target.value })}
               />
+            )}
+            {suggestions.size > 0 && (
+              <datalist id={operation + '-' + name}>
+                {[...suggestions].map((option) => (
+                  <option key={option} value={option} />
+                ))}
+              </datalist>
             )}
           </label>
         );
@@ -195,7 +227,7 @@ export function StudioAudio({
   useEffect(
     () => () => {
       controller.current?.abort();
-      if (url) URL.revokeObjectURL(url);
+      revokeObjectUrl(url);
     },
     [url],
   );
@@ -220,7 +252,10 @@ export function StudioAudio({
           });
           const blob = await response.blob();
           if (!response.ok || blob.type !== 'audio/wav') throw new Error('WAV');
-          if (!abort.signal.aborted) setUrl(URL.createObjectURL(blob));
+          if (abort.signal.aborted) return;
+          const playback = createObjectUrl(blob);
+          if (!playback) throw new Error('WAV');
+          setUrl(playback);
         } catch {
           if (!abort.signal.aborted) setError(true);
         } finally {

@@ -220,6 +220,9 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
             )
             assert record["version"] == 1 and record["usage_total"] == 1
             assert audio not in response.text
+            catalog = client.get(alias, headers=headers).json()["items"]
+            assert len(catalog) == 1 and catalog[0]["id"] == rid
+            assert "audio_b64" not in catalog[0]["payload"]
             replay = client.post(alias, headers=headers, json=body)
             assert replay.status_code == 200 and replay.json()["id"] == rid
             changed = dict(body)
@@ -257,6 +260,12 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
                 == 200
             )
 
+            with sqlite3.connect(db_file) as conn:
+                conn.execute(
+                    "UPDATE rj_eleven_mastering_qc_f53 SET payload_json=json_set(payload_json, '$.audio_b64', ?) WHERE id=?",
+                    ("QUJD", rid),
+                )
+            assert client.get(url, headers=headers).status_code == 500
             assert client.delete(f"{path}/{rid}", headers=headers).status_code == 200
             assert client.post(alias, headers=headers, json=body).status_code == 409
         finally:
@@ -264,7 +273,9 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
             thread.join()
 
 
-def test_ebu_r128_and_word_error_boundaries():
+def test_ebu_r128_and_word_error_boundaries(monkeypatch):
+    # The verification runner has the packaged FFmpeg binary but no system package.
+    monkeypatch.setenv("PATH", "")
     from core.studio_master import master, wer
 
     for target in (-16, -23):
@@ -275,3 +286,81 @@ def test_ebu_r128_and_word_error_boundaries():
     assert wer("one two", "one extra two") == 50
     with pytest.raises(ValueError):
         wer("...", "check")
+
+
+def test_repair_is_bounded_and_never_bills_rejected_audio(tmp_path, monkeypatch):
+    from core.studio_master import RepairRequired, master
+
+    client, member, _, path, alias, _ = _build_client(tmp_path, monkeypatch)
+    audio, _ = _audio()
+    raw = bytearray(base64.b64decode(audio))
+    raw[44:46] = b"\xff\x7f"
+    clipped = base64.b64encode(raw).decode()
+    with pytest.raises(RepairRequired):
+        master(clipped, "ACX", -23)
+    calls = []
+    issued = set()
+    can_pass = False
+
+    class Processor(BaseHTTPRequestHandler):
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            assert self.headers["Idempotency-Key"] not in issued
+            issued.add(self.headers["Idempotency-Key"])
+            data = request["inputs"]
+            calls.append(self.path)
+            if self.path == "/repair":
+                assert (
+                    data["reference_text"] == "read this" and 1 <= data["attempt"] <= 3
+                )
+                result = {"audio_b64": audio}
+            else:
+                assert set(data) == {"audio_b64"}
+                result = {"transcript": "read this" if can_pass else "different words"}
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(
+                json.dumps(
+                    {**result, "request_sha256": canonical_sha256(request)}
+                ).encode()
+            )
+
+    with HTTPServer(("127.0.0.1", 0), Processor) as server:
+        for prefix, suffix in [("F53", "qc"), ("F53REPAIR", "repair")]:
+            monkeypatch.setenv(
+                "RJ_ELEVEN_" + prefix + "_URL",
+                f"http://127.0.0.1:{server.server_port}/{suffix}",
+            )
+            monkeypatch.setenv("RJ_ELEVEN_" + prefix + "_TOKEN", secrets.token_hex(24))
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+        thread.start()
+        try:
+            headers = {"x-api-key": member, "Idempotency-Key": secrets.token_hex(16)}
+            payload = {"reference_text": "read this", "audio_b64": audio}
+            assert client.post(path, headers=headers, json=payload).status_code == 422
+            assert calls == [
+                "/qc",
+                "/repair",
+                "/qc",
+                "/repair",
+                "/qc",
+                "/repair",
+                "/qc",
+            ]
+            assert get_tenant_usage_total("tenant-a", "R02-F53") == 0
+            assert client.get(alias, headers=headers).json()["items"] == []
+            can_pass = True
+            calls.clear()
+            headers["Idempotency-Key"] = secrets.token_hex(16)
+            payload["audio_b64"] = clipped
+            result = client.post(alias, headers=headers, json=payload)
+            assert (
+                result.status_code == 201
+                and result.json()["payload"]["repair_attempts"] == 1
+            )
+            assert client.post(path, headers=headers, json=payload).status_code == 200
+            assert calls == ["/repair", "/qc"]
+            assert get_tenant_usage_total("tenant-a", "R02-F53") == 1
+        finally:
+            server.shutdown()
+            thread.join()
