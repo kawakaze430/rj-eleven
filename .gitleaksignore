@@ -3,3 +3,5 @@
 16ac6d40c509ade30bb5f6a5f56a99873ddb14c0:docs/mobile.md:curl-auth-header:206
 # Pre-hardening synthetic signing fixture, now generated afresh per test.
 ec5688394221f49f869e254c5059080e042b8e79:tests/test_prod_auth_guard.py:generic-api-key:34
+# PR #9 originally used the synthetic Studio test fixture, since replaced by secrets.token_hex.
+773ac5977282c1174656c1785b0566d9b96326da:tests/test_prod_f04_lip_sync.py:generic-api-key:27

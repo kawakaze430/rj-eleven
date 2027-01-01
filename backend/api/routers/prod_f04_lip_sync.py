@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
+from core.db import db_conn
 from core.prod_auth_guard import (
     NO_STORE_HEADERS,
     AuthenticatedPrincipal,
@@ -24,6 +25,7 @@ from core.prod_auth_guard import (
     record_immutable_usage,
     require_roles,
 )
+from core.prod_transaction import studio_connection
 from core.studio_provider import WorkerResult, invoke
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -138,7 +140,7 @@ def _serialize(
     return out
 
 
-def _deliver(url: str, key: bytes, event: dict[str, Any]) -> None:
+def _deliver(url: str, key: bytes, event: dict[str, Any]) -> bool:
     """Post only to the operator-approved destination after the database commit."""
     data = json.dumps(event, sort_keys=True, separators=(",", ":")).encode()
     signature = hmac.digest(key, data, "sha256").hex()
@@ -154,7 +156,7 @@ def _deliver(url: str, key: bytes, event: dict[str, Any]) -> None:
                     "POST", url, content=data, headers=headers
                 ) as response:
                     if response.is_success:
-                        return
+                        return True
                     if response.status_code < 500 and response.status_code not in {
                         408,
                         429,
@@ -165,6 +167,59 @@ def _deliver(url: str, key: bytes, event: dict[str, Any]) -> None:
     logging.getLogger(__name__).error(
         "Dubbing event %s failed after %d attempts", event["id"], attempt
     )
+
+    return False
+
+
+def _enqueue(
+    tenant: str, record_id: str, destination: str, event: dict[str, Any]
+) -> None:
+    with studio_connection(tenant, FEATURE_ID) as conn:
+        conn.execute(
+            "INSERT INTO prod_dubbing_delivery (tenant_id,record_id,destination_hash,event_json) VALUES (?,?,?,?)",
+            (
+                tenant,
+                record_id,
+                canonical_sha256(destination),
+                json.dumps(event, sort_keys=True),
+            ),
+        )
+
+
+def _dispatch(tenant: str, record_id: str) -> None:
+    url = os.getenv("RJ_ELEVEN_F04_WEBHOOK_URL", "")
+    key = os.getenv("RJ_ELEVEN_F04_WEBHOOK_SECRET", "").encode()
+    if (
+        len(key) < 32
+        or not url.startswith("https://")
+        or os.getenv("RJ_ELEVEN_F04_WEBHOOK_TENANT") != tenant
+    ):
+        return
+    now = time.time()
+    with db_conn() as conn:
+        claimed = conn.execute(
+            "UPDATE prod_dubbing_delivery SET lease_until=? WHERE tenant_id=? AND record_id=? "
+            "AND destination_hash=? AND delivered=0 AND lease_until<=? AND EXISTS "
+            "(SELECT 1 FROM rj_eleven_core_f04_state_f04 WHERE id=? AND tenant_id=? AND deleted_at IS NULL) "
+            "RETURNING event_json",
+            (
+                now + 120,
+                tenant,
+                record_id,
+                canonical_sha256(url),
+                now,
+                record_id,
+                tenant,
+            ),
+        ).fetchone()
+    if claimed is None:
+        return
+    success = _deliver(url, key, json.loads(claimed[0]))
+    with db_conn() as conn:
+        conn.execute(
+            "UPDATE prod_dubbing_delivery SET delivered=?,lease_until=0 WHERE tenant_id=? AND record_id=? AND lease_until=?",
+            (int(success), tenant, record_id, now + 120),
+        )
 
 
 def _register_routes(router: APIRouter) -> None:
@@ -189,6 +244,20 @@ def _register_routes(router: APIRouter) -> None:
                 409, "Idempotency conflict", headers=NO_STORE_HEADERS
             ) from exc
         if prior is not None:
+            if body.webhook_url:
+                allowed, retry_after = consume_rate_token(
+                    principal.tenant_id, FEATURE_ID
+                )
+                if not allowed:
+                    raise HTTPException(
+                        429,
+                        "Callback retry rate exceeded",
+                        headers={
+                            **NO_STORE_HEADERS,
+                            "Retry-After": str(int(retry_after) + 1),
+                        },
+                    )
+                tasks.add_task(_dispatch, principal.tenant_id, prior.id)
             return JSONResponse(content=_serialize(prior), headers=NO_STORE_HEADERS)
         allowed, retry_after = consume_rate_token(principal.tenant_id, FEATURE_ID)
         if not allowed:
@@ -336,7 +405,8 @@ def _register_routes(router: APIRouter) -> None:
             },
         )
         if result.created and body.webhook_url:
-            tasks.add_task(_deliver, body.webhook_url, webhook_key, evt)
+            _enqueue(principal.tenant_id, rec.id, body.webhook_url, evt)
+            tasks.add_task(_dispatch, principal.tenant_id, rec.id)
         return JSONResponse(
             status_code=201 if created else 200,
             content=_serialize(rec, event=evt),

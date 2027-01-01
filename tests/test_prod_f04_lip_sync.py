@@ -261,6 +261,35 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
                 == 409
             )
 
+            # Reopen a persisted event as if the process stopped before dispatch.
+            from api.routers.prod_f04_lip_sync import _dispatch, _enqueue
+
+            target = "https://delivery.invalid/receiver"
+            _enqueue("tenant-a", rid, target, record["cloudevent"])
+            monkeypatch.setenv(prefix + "_WEBHOOK_SECRET", secrets.token_hex(32))
+            monkeypatch.setenv(prefix + "_WEBHOOK_TENANT", "tenant-a")
+            monkeypatch.setenv(prefix + "_WEBHOOK_URL", target)
+            attempts = []
+
+            def receiver(url, key, event):
+                attempts.append((url, event["id"]))
+                return len(attempts) > 1
+
+            monkeypatch.setattr("api.routers.prod_f04_lip_sync._deliver", receiver)
+            _dispatch("tenant-b", rid)
+            assert not attempts
+            _dispatch("tenant-a", rid)
+            _dispatch("tenant-a", rid)
+            _dispatch("tenant-a", rid)
+            assert attempts == [(target, record["cloudevent"]["id"])] * 2
+            with db.db_conn() as conn:
+                assert (
+                    conn.execute(
+                        "SELECT delivered FROM prod_dubbing_delivery WHERE record_id=?",
+                        (rid,),
+                    ).fetchone()[0]
+                    == 1
+                )
             assert client.delete(f"{path}/{rid}", headers=headers).status_code == 200
             assert client.post(alias, headers=headers, json=body).status_code == 409
         finally:
