@@ -253,6 +253,8 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
                 == 422
             )
             assert record["version"] == 1 and record["usage_total"] == 1
+            listed = client.get(alias, headers=headers).json()["items"]
+            assert len(listed) == 1 and listed[0]["usage_total"] == 1
             assert audio not in response.text
             catalog = client.get(alias, headers=headers).json()["items"]
             assert len(catalog) == 1 and catalog[0]["id"] == rid
@@ -300,6 +302,30 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
                     ("QUJD", rid),
                 )
             assert client.get(url, headers=headers).status_code == 500
+            distribute = {"expected_version": 2, "status": "distributed"}
+            billed = get_tenant_usage_total("tenant-a", "R02-F53")
+            assert (
+                client.put(
+                    f"{path}/{rid}", headers=headers, json=distribute
+                ).status_code
+                == 409
+            )
+            assert get_tenant_usage_total("tenant-a", "R02-F53") == billed
+            with sqlite3.connect(db_file) as conn:
+                conn.execute(
+                    "UPDATE rj_eleven_mastering_qc_f53 SET payload_json=json_set(payload_json, '$.audio_b64', ?) WHERE id=?",
+                    (base64.b64encode(media.content).decode("ascii"), rid),
+                )
+            sent = client.put(f"{alias}/{rid}", headers=headers, json=distribute)
+            assert sent.status_code == 200 and sent.json()["status"] == "distributed"
+            assert sent.json()["version"] == 3
+            assert (
+                client.put(
+                    f"{path}/{rid}", headers=headers, json=distribute
+                ).status_code
+                == 409
+            )
+            assert get_tenant_usage_total("tenant-a", "R02-F53") == billed + 1
             assert client.delete(f"{path}/{rid}", headers=headers).status_code == 200
             assert client.post(alias, headers=headers, json=body).status_code == 409
         finally:

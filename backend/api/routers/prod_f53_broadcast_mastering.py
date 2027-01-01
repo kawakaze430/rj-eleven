@@ -18,6 +18,7 @@ from core.prod_auth_guard import (
     require_roles,
 )
 from core.studio_master import certify
+from core.prod_transaction import studio_connection
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -67,7 +68,10 @@ class BroadcastMasteringUpdateRequest(BaseModel):
 
 
 def _serialize(
-    rec: FeatureRecord, *, event: dict[str, Any] | None = None
+    rec: FeatureRecord,
+    *,
+    event: dict[str, Any] | None = None,
+    usage_total: int | None = None,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": rec.id,
@@ -85,7 +89,9 @@ def _serialize(
         "latency_ms": rec.latency_ms,
         "created_at": rec.created_at,
         "updated_at": rec.updated_at,
-        "usage_total": get_tenant_usage_total(rec.tenant_id, FEATURE_ID),
+        "usage_total": get_tenant_usage_total(rec.tenant_id, FEATURE_ID)
+        if usage_total is None
+        else usage_total,
     }
     if event is not None:
         out["cloudevent"] = event
@@ -96,6 +102,22 @@ def _serialize(
             "Primary pool degraded. Result from configured secondary worker.",
         )
     return out
+
+
+def _verified_master(record: FeatureRecord, error_status: int) -> bytes:
+    try:
+        encoded = record.payload["audio_b64"]
+        data = base64.b64decode(encoded, validate=True)
+        expected = record.extras["master_sha256"]
+        if not data or not secrets.compare_digest(
+            hashlib.sha256(data).hexdigest(), expected
+        ):
+            raise ValueError("Mismatched master")
+        return data
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(
+            error_status, "Master verification failed", headers=NO_STORE_HEADERS
+        ) from exc
 
 
 def _register_routes(router: APIRouter) -> None:
@@ -111,17 +133,9 @@ def _register_routes(router: APIRouter) -> None:
             raise HTTPException(
                 404, "Audio not found", headers=NO_STORE_HEADERS
             ) from exc
-        encoded = record.payload.get("audio_b64")
-        if not encoded:
+        if not record.payload.get("audio_b64"):
             raise HTTPException(404, "Audio not available", headers=NO_STORE_HEADERS)
-        try:
-            data = base64.b64decode(encoded, validate=True)
-        except (TypeError, ValueError) as exc:
-            raise HTTPException(500, "Corrupt audio", headers=NO_STORE_HEADERS) from exc
-        if hashlib.sha256(data).hexdigest() != record.extras.get("master_sha256"):
-            raise HTTPException(
-                500, "Audio checksum mismatch", headers=NO_STORE_HEADERS
-            )
+        data = _verified_master(record, 500)
         chunks = (data[i : i + 65536] for i in range(0, len(data), 65536))
         return StreamingResponse(
             chunks,
@@ -241,8 +255,9 @@ def _register_routes(router: APIRouter) -> None:
         offset: int = 0,
         principal: AuthenticatedPrincipal = Depends(authenticate_request),
     ):
+        usage = get_tenant_usage_total(principal.tenant_id, FEATURE_ID)
         items = [
-            _serialize(r)
+            _serialize(r, usage_total=usage)
             for r in _REPO.list_records(
                 principal.tenant_id,
                 limit=min(max(limit, 1), 100),
@@ -288,11 +303,19 @@ def _register_routes(router: APIRouter) -> None:
         require_roles(principal, {"member"})
         t0 = time.perf_counter()
         try:
+            # Verify and transition under the same Studio command write lock.
+            with studio_connection(principal.tenant_id, FEATURE_ID) as conn:
+                if not conn.in_transaction:
+                    conn.execute("BEGIN IMMEDIATE")
             current = _REPO.get(principal.tenant_id, record_id)
-            if not current.payload.get("audio_b64") or not current.extras["qc_passed"]:
+            if (
+                body.expected_version != current.version
+                or not current.extras["qc_passed"]
+            ):
                 raise HTTPException(
                     409, "Verified master required", headers=NO_STORE_HEADERS
                 )
+            _verified_master(current, 409)
             allowed_states = {
                 "qc_passed": {"certified", "archived"},
                 "degraded_fallback": {"certified", "archived"},
@@ -310,6 +333,7 @@ def _register_routes(router: APIRouter) -> None:
                 record_id,
                 current.version + 1,
                 next_payload,
+                prev_checksum=current.audit_checksum,
             )
             rec = _REPO.update(
                 tenant_id=principal.tenant_id,
