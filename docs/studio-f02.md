@@ -13,3 +13,5 @@ Provision RJ_ELEVEN_F02_KEY_ID and the corresponding RJ_ELEVEN_F02_AES_KEY (base
 ## Deployment and recovery
 
 Use the existing Foundation schema through migration 0037. No table changes are required. Back up the database before deploying both the API and updated client. Test creation, alias replay, a rejected request, event resume and deletion using isolated credentials. On rollback disable new requests, stop workers and restore the previous client and API together. Preserve the database and encryption keys for existing records. Soft deletion is not physical erasure.
+
+Capture a 1–30 second reference using Record in Studio or upload a mono PCM16 WAV. Recording stops after 30 seconds or on navigation. New recordings invalidate the previous consent fields. Obtain the signed receipt for the final audio before submitting.

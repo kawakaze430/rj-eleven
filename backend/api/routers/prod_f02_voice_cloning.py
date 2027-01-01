@@ -202,6 +202,10 @@ def _register_routes(router: APIRouter) -> None:
             SpeakerEmbedding,
             fallback=degraded,
         )
+        if body.consent_expires_at <= time.time():
+            raise HTTPException(
+                403, "Consent expired during enrollment", headers=NO_STORE_HEADERS
+            )
         norm = math.hypot(*speaker.vector)
         if norm == 0 or not math.isfinite(norm):
             raise HTTPException(502, "Invalid embedding", headers=NO_STORE_HEADERS)

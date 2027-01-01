@@ -305,6 +305,11 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
                 == 409
             )
 
+            with sqlite3.connect(db_file) as conn:
+                assert conn.execute(
+                    "SELECT encrypted_embedding_b64,embedding_nonce_b64 FROM rj_eleven_core_f02_state_f02 WHERE id=?",
+                    (rid,),
+                ).fetchone() == ("", "")
             assert client.delete(f"{path}/{rid}", headers=headers).status_code == 200
             assert client.post(alias, headers=headers, json=body).status_code == 409
         finally:
