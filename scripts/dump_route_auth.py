@@ -85,6 +85,11 @@ def auth_dependencies(route) -> list[str]:
 
                 if call is authenticate_request:
                     found.add("core.prod_auth_guard.authenticate_request")
+            elif name == "authenticate_studio_socket":
+                from core.prod_auth_guard import authenticate_studio_socket
+
+                if call is authenticate_studio_socket:
+                    found.add("core.prod_auth_guard.authenticate_studio_socket")
             elif name in AUTH_CALL_NAMES:
                 found.add(name)
             walk(sub)

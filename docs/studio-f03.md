@@ -17,3 +17,11 @@ Use the existing Foundation schema through migration 0037. No table changes are 
 ## Pitch envelopes
 
 Each pitch_curve point carries position (0–1 of the rendered utterance) and semitones (−12 to +12). Workers interpolate linearly between points, starting at 0 and ending at 1. An empty list uses the static pitch. PUT preserves the current curve when omitted. Send an empty list to clear it. Reload a conflicting version before applying edits.
+
+## Live editor protocol
+
+Connect to `/{record_id}/ws?since=N` under either F03 prefix. Use WSS except for local loopback development. The first frame must be a text API key within five seconds. Keys never belong in a URL. The server checks any browser Origin against the same origin and configured desktop or web origins. It revalidates the credential and tenant before publishing each snapshot. Limit concurrent connections to 128 per tenant per process. The tenant rate bucket applies to handshakes too.
+
+Use zero for a first snapshot. Subsequent connections supply the last applied record version. Frames are binary UTF-8 JSON with schema 1, record ID, version, status, Lamport and vector clocks, audit checksum, and editable controls. Text and audio stay on the authorized HTTP routes. The server compacts missed changes into the latest committed state. Submit changes via PUT with the observed expected_version. A newer remote revision disables stale submission and keeps the draft visible until the editor accepts the incoming controls or cancels.
+
+A committed write wakes subscribers in the same API process. Other processes reconcile from SQLite at most every two seconds. For interactive editing, route collaborators on a record to the same worker. A connection ends after five minutes and the client reconnects with its last cursor. Code 1008 requires a fresh authorized snapshot or corrected credentials. Code 1013 indicates rate or connection exhaustion. The editor retries transient disconnects up to four times with exponential backoff. Use Refresh after an outage. Removing these routes on rollback also requires rolling back the client.

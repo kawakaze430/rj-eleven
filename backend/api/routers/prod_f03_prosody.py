@@ -6,7 +6,9 @@ Mounted at both `/api/v2/rj_eleven/prosody` and exact roadmap slug alias
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import threading
 import hashlib
 import json
 import secrets
@@ -14,16 +16,28 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
+from core.db import db_conn
 from core.prod_auth_guard import (
     NO_STORE_HEADERS,
     AuthenticatedPrincipal,
     authenticate_request,
+    authenticate_studio_socket,
     get_tenant_usage_total,
     record_immutable_usage,
     require_roles,
 )
 from core.studio_render import render
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    Header,
+    HTTPException,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
+from starlette.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from services.prod_batch1_domain import (
@@ -138,7 +152,129 @@ def _serialize(
     return out
 
 
+# Only wake an editor after commit. Database snapshots also cover changes made
+# on a different API process, dropped notifications and reconnects.
+_subscriptions: dict[
+    tuple[str, str], dict[asyncio.Event, asyncio.AbstractEventLoop]
+] = {}
+_lock = threading.Lock()
+
+
+def _notify(tenant: str, record_id: str) -> None:
+    with _lock:
+        for event, loop in _subscriptions.get((tenant, record_id), {}).items():
+            loop.call_soon_threadsafe(event.set)
+
+
+def _snapshot(
+    principal: AuthenticatedPrincipal, record_id: str, request: Request, since: int
+) -> tuple[int, bytes | None]:
+    if authenticate_request(request) != principal:
+        raise HTTPException(403, "Access changed", headers=NO_STORE_HEADERS)
+    with db_conn() as conn:
+        row = conn.execute(
+            # Seek by primary key, without scanning the unbounded delta history.
+            # Unchanged cursors never parse a potentially large media payload.
+            "SELECT version, status, lamport_clock, vector_clock_json, audit_checksum, "
+            "CASE WHEN version > ? THEN json_remove(payload_json, '$.audio_b64', '$.text') END AS controls "
+            "FROM rj_eleven_core_f03_state_f03 WHERE tenant_id=? AND id=? AND deleted_at IS NULL",
+            (since, principal.tenant_id, record_id),
+        ).fetchone()
+    if row is None or since > row["version"]:
+        raise HTTPException(404, "Session unavailable", headers=NO_STORE_HEADERS)
+    if since == row["version"]:
+        return since, None
+    payload = json.loads(row["controls"])
+    fields = ("emotion", "speaking_rate", "energy_db", "pitch_curve", "pitch_semitones")
+    frame = {
+        "schema": 1,
+        "id": record_id,
+        "version": row["version"],
+        "status": row["status"],
+        "lamport_clock": row["lamport_clock"],
+        "vector_clock": json.loads(row["vector_clock_json"]),
+        "audit_checksum": row["audit_checksum"],
+        "controls": {key: payload[key] for key in fields if key in payload},
+    }
+    return row["version"], json.dumps(
+        frame, separators=(",", ":"), allow_nan=False
+    ).encode()
+
+
 def _register_routes(router: APIRouter) -> None:
+    @router.websocket("/{record_id}/ws")
+    async def changes(
+        socket: WebSocket,
+        record_id: str,
+        credentials: tuple[AuthenticatedPrincipal, Request] = Depends(
+            authenticate_studio_socket
+        ),
+    ):
+        principal, request = credentials
+        key = principal.tenant_id, record_id
+        event = asyncio.Event()
+        try:
+            since = int(socket.query_params.get("since", "0"))
+            if not 0 <= since < 2**63:
+                raise ValueError("Invalid cursor")
+            allowed, _ = await run_in_threadpool(
+                consume_rate_token, principal.tenant_id, FEATURE_ID
+            )
+            loop = asyncio.get_running_loop()
+            with _lock:
+                if (
+                    allowed
+                    and sum(
+                        len(v)
+                        for k, v in _subscriptions.items()
+                        if k[0] == principal.tenant_id
+                    )
+                    < 128
+                ):
+                    _subscriptions.setdefault(key, {})[event] = loop
+                else:
+                    allowed = False
+            if not allowed:
+                await socket.close(code=1013)
+                return
+            disconnected = asyncio.create_task(socket.receive())
+            try:
+                deadline = loop.time() + 300
+                while loop.time() < deadline:
+                    event.clear()
+                    since, frame = await run_in_threadpool(
+                        _snapshot, principal, record_id, request, since
+                    )
+                    if frame is not None:
+                        await asyncio.wait_for(socket.send_bytes(frame), timeout=5)
+                    changed = asyncio.create_task(event.wait())
+                    try:
+                        await asyncio.wait(
+                            (disconnected, changed),
+                            timeout=2,
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        if disconnected.done():
+                            if disconnected.result()["type"] != "websocket.disconnect":
+                                await socket.close(code=1008)
+                            return
+                    finally:
+                        changed.cancel()
+                await socket.close(code=1000)
+            finally:
+                disconnected.cancel()
+        except WebSocketDisconnect:
+            return
+        except (HTTPException, ValueError, TimeoutError):
+            await socket.close(code=1008)
+        finally:
+            with _lock:
+                clients = _subscriptions.get(key)
+                if clients is not None:
+                    clients.pop(event, None)
+                    if not clients:
+                        del _subscriptions[key]
+
     @router.get("/{record_id}/audio")
     def audio(
         record_id: str,
@@ -340,6 +476,7 @@ def _register_routes(router: APIRouter) -> None:
     def update_prosody(
         record_id: str,
         body: ProsodyUpdateRequest,
+        background: BackgroundTasks,
         principal: AuthenticatedPrincipal = Depends(authenticate_request),
     ):
         require_roles(principal, {"member"})
@@ -452,11 +589,13 @@ def _register_routes(router: APIRouter) -> None:
         record_immutable_usage(
             principal.tenant_id, FEATURE_ID, principal.actor_id, "update", units=1
         )
+        background.add_task(_notify, principal.tenant_id, record_id)
         return JSONResponse(content=_serialize(rec), headers=NO_STORE_HEADERS)
 
     @router.delete("/{record_id}")
     def delete_prosody(
         record_id: str,
+        background: BackgroundTasks,
         principal: AuthenticatedPrincipal = Depends(authenticate_request),
     ):
         require_roles(principal, {"operator"})
@@ -475,6 +614,7 @@ def _register_routes(router: APIRouter) -> None:
                 headers=NO_STORE_HEADERS,
             ) from exc
         result["usage_total"] = get_tenant_usage_total(principal.tenant_id, FEATURE_ID)
+        background.add_task(_notify, principal.tenant_id, record_id)
         return JSONResponse(content=result, headers=NO_STORE_HEADERS)
 
     @router.get("/{record_id}/events")

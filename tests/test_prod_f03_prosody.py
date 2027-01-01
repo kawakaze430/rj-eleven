@@ -28,6 +28,7 @@ from core.prod_auth_guard import (
 )
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 from services.prod_batch1_domain import canonical_sha256, reset_resilience_state
 
 
@@ -212,14 +213,32 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
         )
     body["pitch_curve"] = curve
 
+    # Fill the real database bucket with a future timestamp so slow CI cannot
+    # refill it between the write and the HTTP request.
+    with sqlite3.connect(db_file) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO prod_rate_buckets VALUES (?, ?, 0, 4102444800)",
+            ("tenant-a", "R02-F03"),
+        )
+    throttled = client.post(alias, headers=headers, json=body)
+    assert throttled.status_code == 429
+    assert int(throttled.headers["Retry-After"]) > 0
+    reset_resilience_state()
+
+    revoke = False
+
     class Worker(BaseHTTPRequestHandler):
         def do_POST(self):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert self.headers["Authorization"] == "Bearer " + token
             assert self.headers["X-Request-SHA256"] == canonical_sha256(data)
             assert data["tenant"] == "tenant-a" and data["feature"] == "R02-F03"
-            seen.append(data)
-            digest = canonical_sha256(data) if len(seen) > 1 else "wrong"
+            if revoke:
+                provision_membership("tenant-a", "actor-a", ["member"], active=False)
+                digest = canonical_sha256(data)
+            else:
+                seen.append(data)
+                digest = canonical_sha256(data) if len(seen) > 1 else "wrong"
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -233,6 +252,22 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
             assert client.post(path, headers=headers, json=body).status_code == 502
             assert client.get(alias, headers=headers).json()["items"] == []
             assert get_tenant_usage_total("tenant-a", "R02-F03") == 0
+            # The worker returns a valid result after membership is revoked.
+            # The same idempotency key must remain reusable after restoration.
+            revoke = True
+            rejected = client.post(alias, headers=headers, json=body)
+            assert rejected.status_code == 401, rejected.text
+            with sqlite3.connect(db_file) as conn:
+                assert (
+                    conn.execute("SELECT COUNT(*) FROM prod_record_events").fetchone()[
+                        0
+                    ]
+                    == 0
+                )
+            assert get_tenant_usage_total("tenant-a", "R02-F03") == 0
+            assert client.get(path, headers={"x-api-key": viewer}).json()["items"] == []
+            provision_membership("tenant-a", "actor-a", ["admin", "member", "viewer"])
+            revoke = False
             response = client.post(path, headers=headers, json=body)
             assert response.status_code == 201, response.text
             record = response.json()
@@ -286,9 +321,44 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
                 "emotion": "calm",
                 "incoming_lamport_clock": 5,
             }
-            res = client.put(
-                f"{alias}/{rid}", headers={"x-api-key": second}, json=update
-            )
+            with (
+                client.websocket_connect(f"{path}/{rid}/ws") as listener,
+                client.websocket_connect(f"{alias}/{rid}/ws") as revoked,
+            ):
+                revoked.send_text(member)
+                assert json.loads(revoked.receive_bytes())["version"] == 1
+                provision_membership("tenant-a", "actor-a", ["member"], active=False)
+                listener.send_text(viewer)
+                initial_frame = json.loads(listener.receive_bytes())
+                assert initial_frame["version"] == 1
+                assert initial_frame["controls"]["pitch_curve"] == curve
+                assert "text" not in initial_frame["controls"]
+                assert "audio_b64" not in initial_frame["controls"]
+                res = client.put(
+                    f"{alias}/{rid}", headers={"x-api-key": second}, json=update
+                )
+                assert res.status_code == 200, res.text
+                revised = json.loads(listener.receive_bytes())
+                assert revised["version"] == 2
+                assert revised["vector_clock"] == res.json()["vector_clock"]
+                assert revised["controls"]["emotion"] == "calm"
+                with pytest.raises(WebSocketDisconnect) as disconnected:
+                    revoked.receive_bytes()
+                assert disconnected.value.code == 1008
+                provision_membership(
+                    "tenant-a", "actor-a", ["admin", "member", "viewer"]
+                )
+            with client.websocket_connect(f"{alias}/{rid}/ws?since=1") as reconnect:
+                reconnect.send_text(member)
+                assert json.loads(reconnect.receive_bytes()) == revised
+            for user, cursor in [(other, 0), (member, -1), (viewer, 3)]:
+                with client.websocket_connect(
+                    f"{alias}/{rid}/ws?since={cursor}"
+                ) as blocked:
+                    blocked.send_text(user)
+                    with pytest.raises(WebSocketDisconnect) as denied:
+                        blocked.receive_bytes()
+                    assert denied.value.code == 1008
             assert res.status_code == 200 and res.json()["lamport_clock"] == 11
             assert res.json()["vector_clock"] == {"actor-a": 1, "second": 1}
             assert seen[-1]["inputs"]["emotion"] == "calm"

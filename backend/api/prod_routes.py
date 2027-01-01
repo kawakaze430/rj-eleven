@@ -3,35 +3,36 @@
 from __future__ import annotations
 
 import asyncio
-from functools import wraps
 import importlib
 import inspect
 import json
 import pkgutil
 import re
 import time
+from functools import wraps
 from types import ModuleType
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query
-from fastapi.responses import JSONResponse, StreamingResponse
-from fastapi.routing import APIRoute
-from starlette.concurrency import run_in_threadpool
-
-from api import routers
 from core.db import db_conn
 from core.prod_auth_guard import (
-    AuthenticatedPrincipal,
     NO_STORE_HEADERS,
+    AuthenticatedPrincipal,
     authenticate_request,
+    recheck_command_access,
     record_immutable_usage,
     require_roles,
 )
 from core.prod_records import (
     CrossTenantAccessError,
-    RecordNotFoundError,
     OptimisticLockError,
+    RecordNotFoundError,
 )
 from core.prod_transaction import studio_command
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.routing import APIRoute, APIWebSocketRoute
+from starlette.concurrency import run_in_threadpool
+
+from api import routers
 
 PREFIX = "/api/v2/rj_eleven"
 
@@ -42,6 +43,7 @@ def _command(endpoint, feature_id: str, method: str):
     @wraps(endpoint)
     def handle(**kwargs):
         principal = kwargs["principal"]
+        request = kwargs.pop("studio_request")
         if method == "POST":
             key = kwargs.get("idempotency_key")
             if not key or not key.strip() or len(key) > 256:
@@ -59,6 +61,8 @@ def _command(endpoint, feature_id: str, method: str):
                     record_immutable_usage(
                         principal.tenant_id, feature_id, principal.actor_id, "update"
                     )
+                if cmd.changed:
+                    recheck_command_access(request, principal, cmd.conn)
                 return response
         except OptimisticLockError as exc:
             raise HTTPException(
@@ -74,7 +78,13 @@ def _command(endpoint, feature_id: str, method: str):
             ) from exc
 
     # The Pydantic request classes are local to the feature module.
-    handle.__dict__["__signature__"] = inspect.signature(endpoint, eval_str=True)
+    signature = inspect.signature(endpoint, eval_str=True)
+    injected = inspect.Parameter(
+        "studio_request", inspect.Parameter.KEYWORD_ONLY, annotation=Request
+    )
+    handle.__dict__["__signature__"] = signature.replace(
+        parameters=[*signature.parameters.values(), injected]
+    )
     return handle
 
 
@@ -90,6 +100,7 @@ def _changes(tenant_id: str, feature_id: str, record_id: str, since: int):
 def _stream(module: ModuleType):
     async def events(
         record_id: str,
+        request: Request,
         principal: AuthenticatedPrincipal = Depends(authenticate_request),
         last_event_id: int = Header(default=0, ge=0, le=2**63 - 1),
         follow: int = Query(default=0, ge=0, le=30),
@@ -115,6 +126,13 @@ def _stream(module: ModuleType):
                 rows = await run_in_threadpool(
                     _changes, principal.tenant_id, module.FEATURE_ID, record_id, cursor
                 )
+                if rows and follow:
+                    try:
+                        current = await run_in_threadpool(authenticate_request, request)
+                    except HTTPException:
+                        return
+                    if current != principal:
+                        return
                 for row in rows:
                     cursor = row["version"]
                     event = {
@@ -169,6 +187,15 @@ def install_studio_routes(app: FastAPI) -> None:
                 raise ValueError(f"Invalid or duplicate Studio prefix {router.prefix}")
             seen.add(router.prefix)
             for route in router.routes:
+                if (
+                    isinstance(route, APIWebSocketRoute)
+                    and fid in {"R02-F03", "R02-F05"}
+                    and route.path == router.prefix + "/{record_id}/ws"
+                ):
+                    studio.add_api_websocket_route(
+                        route.path, route.endpoint, name=route.name
+                    )
+                    continue
                 if not isinstance(route, APIRoute) or len(route.methods) != 1:
                     raise ValueError(f"Invalid Studio route in {info.name}")
                 method = next(iter(route.methods))
