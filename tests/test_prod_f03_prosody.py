@@ -285,6 +285,8 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
                 == 422
             )
             assert record["version"] == 1 and record["usage_total"] == 1
+            listed = client.get(alias, headers=headers).json()["items"]
+            assert len(listed) == 1 and listed[0]["usage_total"] == 1
             assert audio not in response.text
             catalog = client.get(alias, headers=headers).json()["items"]
             assert len(catalog) == 1 and catalog[0]["id"] == rid
@@ -388,6 +390,20 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
                 == 200
             )
             assert len(seen) == 4
+            queries: list[str] = []
+            connect = db.get_db
+
+            def traced_connection():
+                connection = connect()
+                connection.set_trace_callback(queries.append)
+                return connection
+
+            with monkeypatch.context() as trace:
+                trace.setattr(db, "get_db", traced_connection)
+                page = client.get(alias, headers=headers).json()["items"]
+            assert len(page) == 2
+            assert {row["usage_total"] for row in page} == {3}
+            assert sum("SUM(units)" in sql for sql in queries) == 1
 
             with sqlite3.connect(db_file) as conn:
                 conn.execute(
@@ -400,3 +416,28 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_slow_listener_compacts_revisions_and_revocation_is_terminal():
+    import asyncio
+    from api.routers.prod_f03_prosody import _Listener
+    from core.prod_auth_guard import AuthenticatedPrincipal
+    from fastapi import Request
+
+    async def exercise():
+        session = _Listener(
+            AuthenticatedPrincipal(
+                "tenant", "viewer", frozenset({"viewer"}), "api_key", "id"
+            ),
+            Request({"type": "http"}),
+            asyncio.get_running_loop(),
+            asyncio.Event(),
+        )
+        session.offer((4, b"current"))
+        session.offer((3, b"late"))
+        assert session.revision == (4, b"current")
+        session.offer(None)
+        session.offer((5, b"after"))
+        assert session.denied and session.event.is_set()
+
+    asyncio.run(exercise())

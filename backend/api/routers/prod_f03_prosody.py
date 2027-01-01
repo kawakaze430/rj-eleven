@@ -12,6 +12,8 @@ import threading
 import hashlib
 import json
 import secrets
+import sqlite3
+from dataclasses import dataclass
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -23,6 +25,7 @@ from core.prod_auth_guard import (
     authenticate_request,
     authenticate_studio_socket,
     get_tenant_usage_total,
+    recheck_command_access,
     record_immutable_usage,
     require_roles,
 )
@@ -122,7 +125,10 @@ class ProsodyUpdateRequest(PitchEnvelope):
 
 
 def _serialize(
-    rec: FeatureRecord, *, event: dict[str, Any] | None = None
+    rec: FeatureRecord,
+    *,
+    event: dict[str, Any] | None = None,
+    usage_total: int | None = None,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": rec.id,
@@ -139,7 +145,9 @@ def _serialize(
         "latency_ms": rec.latency_ms,
         "created_at": rec.created_at,
         "updated_at": rec.updated_at,
-        "usage_total": get_tenant_usage_total(rec.tenant_id, FEATURE_ID),
+        "usage_total": get_tenant_usage_total(rec.tenant_id, FEATURE_ID)
+        if usage_total is None
+        else usage_total,
     }
     if event is not None:
         out["cloudevent"] = event
@@ -152,34 +160,68 @@ def _serialize(
     return out
 
 
-# Only wake an editor after commit. Database snapshots also cover changes made
-# on a different API process, dropped notifications and reconnects.
-_subscriptions: dict[
-    tuple[str, str], dict[asyncio.Event, asyncio.AbstractEventLoop]
-] = {}
+@dataclass
+class _Listener:
+    principal: AuthenticatedPrincipal
+    request: Request
+    loop: asyncio.AbstractEventLoop
+    event: asyncio.Event
+    revision: tuple[int, bytes | None] | None = None
+    denied: bool = False
+
+    def offer(self, revision: tuple[int, bytes | None] | None) -> None:
+        # Only the owning event loop touches pending frames. Revocation is terminal.
+        if revision is None:
+            self.denied = True
+        elif self.revision is None or revision[0] > self.revision[0]:
+            self.revision = revision
+        self.event.set()
+
+
+_subscriptions: dict[tuple[str, str], dict[asyncio.Event, _Listener]] = {}
 _lock = threading.Lock()
 
 
 def _notify(tenant: str, record_id: str) -> None:
+    """Share one committed snapshot across editors without sharing authorization."""
     with _lock:
-        for event, loop in _subscriptions.get((tenant, record_id), {}).items():
-            loop.call_soon_threadsafe(event.set)
+        listeners = tuple(_subscriptions.get((tenant, record_id), {}).values())
+    if not listeners:
+        return
+    with db_conn() as conn:
+        conn.execute("BEGIN")
+        try:
+            revision = _read_revision(conn, tenant, record_id, 0)
+        except HTTPException:
+            revision = None
+        for listener in listeners:
+            permitted = revision
+            try:
+                recheck_command_access(listener.request, listener.principal, conn)
+            except HTTPException:
+                permitted = None
+            if not listener.loop.is_closed():
+                listener.loop.call_soon_threadsafe(listener.offer, permitted)
 
 
 def _snapshot(
     principal: AuthenticatedPrincipal, record_id: str, request: Request, since: int
 ) -> tuple[int, bytes | None]:
-    if authenticate_request(request) != principal:
-        raise HTTPException(403, "Access changed", headers=NO_STORE_HEADERS)
     with db_conn() as conn:
-        row = conn.execute(
-            # Seek by primary key, without scanning the unbounded delta history.
-            # Unchanged cursors never parse a potentially large media payload.
-            "SELECT version, status, lamport_clock, vector_clock_json, audit_checksum, "
-            "CASE WHEN version > ? THEN json_remove(payload_json, '$.audio_b64', '$.text') END AS controls "
-            "FROM rj_eleven_core_f03_state_f03 WHERE tenant_id=? AND id=? AND deleted_at IS NULL",
-            (since, principal.tenant_id, record_id),
-        ).fetchone()
+        conn.execute("BEGIN")
+        recheck_command_access(request, principal, conn)
+        return _read_revision(conn, principal.tenant_id, record_id, since)
+
+
+def _read_revision(
+    conn: sqlite3.Connection, tenant: str, record_id: str, since: int
+) -> tuple[int, bytes | None]:
+    row = conn.execute(
+        "SELECT version, status, lamport_clock, vector_clock_json, audit_checksum, "
+        "CASE WHEN version > ? THEN json_remove(payload_json, '$.audio_b64', '$.text') END AS controls "
+        "FROM rj_eleven_core_f03_state_f03 WHERE tenant_id=? AND id=? AND deleted_at IS NULL",
+        (since, tenant, record_id),
+    ).fetchone()
     if row is None or since > row["version"]:
         raise HTTPException(404, "Session unavailable", headers=NO_STORE_HEADERS)
     if since == row["version"]:
@@ -221,6 +263,7 @@ def _register_routes(router: APIRouter) -> None:
                 consume_rate_token, principal.tenant_id, FEATURE_ID
             )
             loop = asyncio.get_running_loop()
+            listener = _Listener(principal, request, loop, event)
             with _lock:
                 if (
                     allowed
@@ -231,7 +274,7 @@ def _register_routes(router: APIRouter) -> None:
                     )
                     < 128
                 ):
-                    _subscriptions.setdefault(key, {})[event] = loop
+                    _subscriptions.setdefault(key, {})[event] = listener
                 else:
                     allowed = False
             if not allowed:
@@ -242,11 +285,21 @@ def _register_routes(router: APIRouter) -> None:
                 deadline = loop.time() + 300
                 while loop.time() < deadline:
                     event.clear()
-                    since, frame = await run_in_threadpool(
-                        _snapshot, principal, record_id, request, since
-                    )
-                    if frame is not None:
+                    if listener.denied:
+                        await socket.close(code=1008)
+                        return
+                    pending, listener.revision = listener.revision, None
+                    if pending is None:
+                        pending = await run_in_threadpool(
+                            _snapshot, principal, record_id, request, since
+                        )
+                    if listener.denied:
+                        await socket.close(code=1008)
+                        return
+                    version, frame = pending
+                    if frame is not None and version > since:
                         await asyncio.wait_for(socket.send_bytes(frame), timeout=5)
+                        since = version
                     changed = asyncio.create_task(event.wait())
                     try:
                         await asyncio.wait(
@@ -434,8 +487,9 @@ def _register_routes(router: APIRouter) -> None:
         limit: int = 50,
     ):
         require_roles(principal, {"viewer"})
+        usage = get_tenant_usage_total(principal.tenant_id, FEATURE_ID)
         items = [
-            _serialize(r)
+            _serialize(r, usage_total=usage)
             for r in _REPO.list_records(
                 principal.tenant_id, limit=limit, include_audio=False
             )
