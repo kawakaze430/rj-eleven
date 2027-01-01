@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import imageio_ffmpeg
+from core.db import db_conn
 from core.prod_auth_guard import (
     NO_STORE_HEADERS,
     AuthenticatedPrincipal,
@@ -25,6 +26,7 @@ from core.prod_auth_guard import (
     authenticate_studio_socket,
     get_tenant_usage_total,
     get_validated_signing_secret,
+    recheck_command_access,
     record_immutable_usage,
     require_roles,
 )
@@ -98,7 +100,10 @@ class StreamingUpdateRequest(BaseModel):
 
 
 def _serialize(
-    rec: FeatureRecord, *, event: dict[str, Any] | None = None
+    rec: FeatureRecord,
+    *,
+    event: dict[str, Any] | None = None,
+    usage_total: int | None = None,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": rec.id,
@@ -115,7 +120,9 @@ def _serialize(
         "latency_ms": rec.latency_ms,
         "created_at": rec.created_at,
         "updated_at": rec.updated_at,
-        "usage_total": get_tenant_usage_total(rec.tenant_id, FEATURE_ID),
+        "usage_total": get_tenant_usage_total(rec.tenant_id, FEATURE_ID)
+        if usage_total is None
+        else usage_total,
     }
     if event is not None:
         out["cloudevent"] = event
@@ -196,25 +203,64 @@ def _read_audio(
         "audio_b64"
     ):
         raise HTTPException(409, "Stream unavailable", headers=NO_STORE_HEADERS)
-    data = base64.b64decode(record.payload["audio_b64"], validate=True)
-    digest = hashlib.sha256(data).hexdigest()
-    if digest != record.payload.get("sha256") or not secrets.compare_digest(
-        _signature(record.tenant_id, record.id, record.payload["codec"], digest),
-        record.payload.get("signature", ""),
-    ):
-        raise HTTPException(409, "Invalid stream signature", headers=NO_STORE_HEADERS)
+    try:
+        data = base64.b64decode(record.payload["audio_b64"], validate=True)
+        digest = hashlib.sha256(data).hexdigest()
+        codec = record.payload["codec"]
+        if (
+            not data
+            or codec not in {"pcm_16k", "pcm_24k", "ulaw_8000", "opus"}
+            or digest != record.payload.get("sha256")
+            or not secrets.compare_digest(
+                _signature(record.tenant_id, record.id, codec, digest),
+                record.payload.get("signature", ""),
+            )
+        ):
+            raise ValueError("Stream verification failed")
+    except (TypeError, ValueError, KeyError) as exc:
+        raise HTTPException(
+            409, "Invalid stream signature", headers=NO_STORE_HEADERS
+        ) from exc
     return record, data
+
+
+def _still_active(
+    principal: AuthenticatedPrincipal, request: Request, record: FeatureRecord
+) -> bool:
+    """Check authorization and playback state together, without reloading the clip."""
+    with db_conn() as conn:
+        conn.execute("BEGIN")
+        try:
+            recheck_command_access(request, principal, conn)
+        except HTTPException:
+            return False
+        return (
+            conn.execute(
+                "SELECT 1 FROM rj_eleven_core_f05_state_f05 WHERE tenant_id=? AND id=? AND version=? "
+                "AND status IN ('active','degraded_fallback') AND deleted_at IS NULL",
+                (principal.tenant_id, record.id, record.version),
+            ).fetchone()
+            is not None
+        )
 
 
 def _register_routes(router: APIRouter) -> None:
     @router.get("/{record_id}/audio")
     def download(
         record_id: str,
+        request: Request,
         principal: AuthenticatedPrincipal = Depends(authenticate_request),
     ):
         record, data = _read_audio(principal, record_id)
+
+        def chunks():
+            for offset in range(0, len(data), 16384):
+                if offset and not _still_active(principal, request, record):
+                    return
+                yield data[offset : offset + 16384]
+
         return StreamingResponse(
-            (data[i : i + 16384] for i in range(0, len(data), 16384)),
+            chunks(),
             media_type="application/octet-stream",
             headers={
                 **NO_STORE_HEADERS,
@@ -253,12 +299,12 @@ def _register_routes(router: APIRouter) -> None:
                 }
             )
             for offset in range(0, len(data), size):
-                if offset and offset % (size * 50) == 0:
-                    current = await run_in_threadpool(authenticate_request, request)
-                    latest = await run_in_threadpool(
-                        _REPO.get, current.tenant_id, record_id
-                    )
-                    if current != principal or latest.version != record.version:
+                # Bound delivery after a pause to five PCM frames or one Ogg chunk.
+                interval = 1 if codec == "opus" else 5
+                if offset and offset % (size * interval) == 0:
+                    if not await run_in_threadpool(
+                        _still_active, principal, request, record
+                    ):
                         await socket.close(code=1008)
                         return
                 await asyncio.wait_for(
@@ -415,8 +461,9 @@ def _register_routes(router: APIRouter) -> None:
         limit: int = 50,
     ):
         require_roles(principal, {"viewer"})
+        usage = get_tenant_usage_total(principal.tenant_id, FEATURE_ID)
         items = [
-            _serialize(r)
+            _serialize(r, usage_total=usage)
             for r in _REPO.list_records(
                 principal.tenant_id, limit=limit, include_audio=False
             )

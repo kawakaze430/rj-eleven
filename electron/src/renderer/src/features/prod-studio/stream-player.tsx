@@ -1,5 +1,6 @@
 import { useRef, useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { validateClip, verifyClip } from './stream-integrity';
 import { apiPath, apiFetch } from '@/lib/api/client';
 
 export default function StreamPlayer({ path, apiKey }: { path: string; apiKey: string }) {
@@ -30,6 +31,9 @@ export default function StreamPlayer({ path, apiKey }: { path: string; apiKey: s
       let at = 0;
       let codec = '';
       const chunks: ArrayBuffer[] = [];
+      let expected = '';
+      let expectedBytes = 0;
+      let received = 0;
       let first = true;
       function queue(buffer: AudioBuffer) {
         const source = audio.createBufferSource();
@@ -40,12 +44,19 @@ export default function StreamPlayer({ path, apiKey }: { path: string; apiKey: s
         at += buffer.duration;
       }
       function frame(bytes: ArrayBuffer) {
+        if (
+          bytes.byteLength < 1 ||
+          received + bytes.byteLength > expectedBytes ||
+          (codec.startsWith('pcm_') && bytes.byteLength % 2)
+        )
+          throw new Error('Audio frame');
+        received += bytes.byteLength;
+        chunks.push(bytes);
         if (first) {
           setLatency(Math.round(performance.now() - start));
           first = false;
         }
         if (codec === 'opus') {
-          chunks.push(bytes);
           return;
         }
         const mu = codec === 'ulaw_8000';
@@ -76,8 +87,14 @@ export default function StreamPlayer({ path, apiKey }: { path: string; apiKey: s
           ws.onmessage = (e) => {
             if (abort.signal.aborted) return;
             try {
-              if (typeof e.data === 'string') codec = JSON.parse(e.data).codec;
-              else frame(e.data);
+              if (typeof e.data === 'string') {
+                if (codec) throw new Error('Unexpected metadata');
+                const metadata = JSON.parse(e.data);
+                validateClip(metadata.codec, metadata.bytes, metadata.sha256);
+                codec = metadata.codec;
+                expectedBytes = metadata.bytes;
+                expected = metadata.sha256;
+              } else frame(e.data);
             } catch (err) {
               reject(err);
             }
@@ -85,7 +102,10 @@ export default function StreamPlayer({ path, apiKey }: { path: string; apiKey: s
           ws.onerror = reject;
           ws.onclose = (e) => (e.code === 1000 ? resolve() : reject(new Error('WebSocket')));
         });
+        if (abort.signal.aborted) return;
+        await verifyClip(await new Blob(chunks).arrayBuffer(), codec, expectedBytes, expected);
       } else {
+        if (url.protocol === 'http:') throw new Error('Insecure transport');
         const response = await apiFetch(path + '/audio', {
           headers: { 'X-API-Key': apiKey },
           redirect: 'error',
@@ -93,11 +113,19 @@ export default function StreamPlayer({ path, apiKey }: { path: string; apiKey: s
           signal: abort.signal,
         });
         codec = response.headers.get('X-Audio-Codec') ?? '';
-        frame(await response.arrayBuffer());
+        expected = response.headers.get('X-Audio-SHA256') ?? '';
+        const clip = await response.arrayBuffer();
+        expectedBytes = clip.byteLength;
+        await verifyClip(clip, codec, expectedBytes, expected);
+        if (abort.signal.aborted) return;
+        frame(clip);
       }
       if (abort.signal.aborted) return;
-      if (codec === 'opus')
-        queue(await audio.decodeAudioData(await new Blob(chunks).arrayBuffer()));
+      if (codec === 'opus') {
+        const decoded = await audio.decodeAudioData(await new Blob(chunks).arrayBuffer());
+        if (abort.signal.aborted) return;
+        queue(decoded);
+      }
       const finish = audio.createBufferSource();
       finish.buffer = audio.createBuffer(1, 1, audio.sampleRate);
       finish.connect(audio.destination);

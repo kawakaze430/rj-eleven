@@ -149,6 +149,9 @@ def test_binary_stream_and_fallback(tmp_path, monkeypatch, codec):
     record = result.json()
     assert "audio_b64" not in record["payload"]
     assert client.post(alias, json=body, headers=headers).status_code == 200
+    listed = client.get(alias, headers=headers).json()["items"]
+    assert len(listed) == 1 and listed[0]["usage_total"] == 1
+    assert "audio_b64" not in listed[0]["payload"]
     url = alias + "/" + record["id"]
     with client.websocket_connect(url + "/ws") as channel:
         channel.send_text(key)
@@ -230,3 +233,105 @@ def test_socket_dependency_and_first_frame_policy(tmp_path, monkeypatch):
                 with pytest.raises(WebSocketDisconnect) as denied:
                     ws.receive_json()
                 assert denied.value.code == 1008
+
+
+@pytest.mark.parametrize("operation", ["pause", "delete", "revoke"])
+@pytest.mark.parametrize("transport", ["ws", "http"])
+def test_interrupt_during_delivery(tmp_path, monkeypatch, operation, transport):
+    from starlette.concurrency import run_in_threadpool
+
+    client, key, _, path, alias, _ = _build_client(tmp_path, monkeypatch)
+    headers = {"x-api-key": key, "Idempotency-Key": secrets.token_hex(16)}
+    source = io.BytesIO()
+    with wave.open(source, "wb") as stream:
+        stream.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+        stream.writeframes(b"\x00\x01\x00\xff" * 12000)
+    response = client.post(
+        path,
+        headers=headers,
+        json={
+            "stream_label": "interrupt",
+            "codec": "pcm_24k",
+            "source_wav_b64": base64.b64encode(source.getvalue()).decode(),
+        },
+    )
+    assert response.status_code == 201
+    url = alias + "/" + response.json()["id"]
+    delivered = []
+
+    def interrupt():
+        if operation == "pause":
+            result = client.put(
+                url,
+                headers=headers,
+                json={
+                    "codec": "pcm_24k",
+                    "status": "paused",
+                    "target_ttfa_ms": 100,
+                    "expected_version": 1,
+                },
+            )
+            assert result.status_code == 200
+        elif operation == "delete":
+            assert client.delete(url, headers=headers).status_code == 200
+        else:
+            provision_membership("tenant-a", "actor-a", ["member"], active=False)
+
+    async def observe(scope, receive, send):
+        async def after_first_packet(message):
+            await send(message)
+            packet = message.get("bytes") or message.get("body")
+            if packet:
+                delivered.append(len(packet))
+                if len(delivered) == 1:
+                    await run_in_threadpool(interrupt)
+
+        await client.app(scope, receive, after_first_packet)
+
+    observer = TestClient(observe)
+    if transport == "http":
+        partial = observer.get(url + "/audio", headers=headers)
+        assert len(partial.content) == 16384
+        assert (
+            hashlib.sha256(partial.content).hexdigest()
+            != partial.headers["X-Audio-SHA256"]
+        )
+    else:
+        with observer.websocket_connect(url + "/ws") as ws:
+            ws.send_text(key)
+            assert ws.receive_json()["bytes"] == 48000
+            for _ in range(5):
+                assert len(ws.receive_bytes()) == 960
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_bytes()
+            assert closed.value.code == 1008
+    assert (
+        client.get(url + "/audio", headers=headers).status_code
+        == {"pause": 409, "delete": 404, "revoke": 401}[operation]
+    )
+
+
+def test_corrupt_record_cannot_start_playback(tmp_path, monkeypatch):
+    client, key, _, path, _, db_file = _build_client(tmp_path, monkeypatch)
+    source = io.BytesIO()
+    with wave.open(source, "wb") as stream:
+        stream.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+        stream.writeframes(b"\x00\x01\x00\xff" * 2400)
+    headers = {"x-api-key": key, "Idempotency-Key": secrets.token_hex(16)}
+    r = client.post(
+        path,
+        headers=headers,
+        json={
+            "codec": "pcm_24k",
+            "stream_label": "integrity",
+            "source_wav_b64": base64.b64encode(source.getvalue()).decode(),
+        },
+    )
+    assert r.status_code == 201
+    rid = r.json()["id"]
+    with sqlite3.connect(db_file) as conn:
+        conn.execute(
+            "UPDATE rj_eleven_core_f05_state_f05 SET payload_json=json_set(payload_json,'$.audio_b64','!') WHERE id=?",
+            (rid,),
+        )
+    assert client.get(path + "/" + rid + "/audio", headers=headers).status_code == 409
