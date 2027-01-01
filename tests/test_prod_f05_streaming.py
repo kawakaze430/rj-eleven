@@ -183,3 +183,50 @@ def test_binary_stream_and_fallback(tmp_path, monkeypatch, codec):
         == 200
     )
     assert client.get(url + "/audio", headers=headers).status_code == 409
+    with client.websocket_connect(url + "/ws") as channel:
+        channel.send_text(key)
+        with pytest.raises(WebSocketDisconnect) as denied:
+            channel.receive_json()
+        assert denied.value.code == 1008
+
+
+def test_socket_dependency_and_first_frame_policy(tmp_path, monkeypatch):
+    import runpy
+    from types import SimpleNamespace
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "dump_route_auth.py"
+    auth_dependencies = runpy.run_path(str(script))["auth_dependencies"]
+    impostor = SimpleNamespace(__name__="authenticate_studio_socket")
+    fake_route = SimpleNamespace(
+        dependant=SimpleNamespace(dependencies=[SimpleNamespace(call=impostor)])
+    )
+    assert auth_dependencies(fake_route) == []
+
+    client, _, _, path, alias, _ = _build_client(tmp_path, monkeypatch)
+    routes = {
+        route.path: auth_dependencies(route)
+        for route in getattr(client.app, "routes")
+        if route.path.endswith("/{record_id}/ws")
+    }
+    for prefix in (path, alias):
+        assert routes[prefix + "/{record_id}/ws"] == [
+            "core.prod_auth_guard.authenticate_studio_socket"
+        ]
+        url = prefix + "/missing/ws"
+        with pytest.raises(WebSocketDisconnect) as blocked:
+            with client.websocket_connect(
+                url, headers={"Origin": "https://invalid.example"}
+            ):
+                pytest.fail("foreign origin upgraded")
+        assert blocked.value.code == 1008
+        for malformed in ("", "x" * 513, "a\nb", "é", b"binary"):
+            with client.websocket_connect(
+                url, headers={"Origin": "http://testserver"}
+            ) as ws:
+                if isinstance(malformed, bytes):
+                    ws.send_bytes(malformed)
+                else:
+                    ws.send_text(malformed)
+                with pytest.raises(WebSocketDisconnect) as denied:
+                    ws.receive_json()
+                assert denied.value.code == 1008

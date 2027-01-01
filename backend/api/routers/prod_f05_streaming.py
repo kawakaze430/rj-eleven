@@ -22,6 +22,7 @@ from core.prod_auth_guard import (
     NO_STORE_HEADERS,
     AuthenticatedPrincipal,
     authenticate_request,
+    authenticate_studio_socket,
     get_tenant_usage_total,
     get_validated_signing_secret,
     record_immutable_usage,
@@ -39,6 +40,7 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
+from services.ffmpeg_utils import local_inputs_only
 from services.prod_batch1_domain import (
     build_cloudevent,
     build_ses2_fallback_envelope,
@@ -144,27 +146,30 @@ def _encode(audio: str, codec: str) -> bytes:
         return pcm
     try:
         data = subprocess.run(
-            [
-                imageio_ffmpeg.get_ffmpeg_exe(),
-                "-nostdin",
-                "-loglevel",
-                "error",
-                "-f",
-                "s16le",
-                "-ar",
-                str(rate),
-                "-ac",
-                "1",
-                "-i",
-                "pipe:0",
-                "-ar",
-                hz,
-                "-c:a",
-                encoder,
-                "-f",
-                container,
-                "pipe:1",
-            ],
+            local_inputs_only(
+                [
+                    imageio_ffmpeg.get_ffmpeg_exe(),
+                    "-nostdin",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "s16le",
+                    "-ar",
+                    str(rate),
+                    "-ac",
+                    "1",
+                    "-i",
+                    "pipe:0",
+                    "-ar",
+                    hz,
+                    "-c:a",
+                    encoder,
+                    "-f",
+                    container,
+                    "pipe:1",
+                ],
+                tool="ffmpeg",
+            ),
             input=pcm,
             check=True,
             timeout=8,
@@ -219,24 +224,15 @@ def _register_routes(router: APIRouter) -> None:
         )
 
     @router.websocket("/{record_id}/ws")
-    async def audio_frames(socket: WebSocket, record_id: str):
-        await socket.accept()
+    async def audio_frames(
+        socket: WebSocket,
+        record_id: str,
+        credentials: tuple[AuthenticatedPrincipal, Request] = Depends(
+            authenticate_studio_socket
+        ),
+    ):
+        principal, request = credentials
         try:
-            key = await asyncio.wait_for(socket.receive_text(), timeout=5)
-            if not key or len(key) > 512 or not key.isascii() or not key.isprintable():
-                await socket.close(code=1008)
-                return
-            request = Request(
-                {
-                    "type": "http",
-                    "method": "GET",
-                    "path": socket.url.path,
-                    "scheme": "https" if socket.url.scheme == "wss" else "http",
-                    "query_string": b"",
-                    "headers": [(b"x-api-key", key.encode())],
-                }
-            )
-            principal = await run_in_threadpool(authenticate_request, request)
             allowed, _ = await run_in_threadpool(
                 consume_rate_token, principal.tenant_id, FEATURE_ID
             )
@@ -259,7 +255,10 @@ def _register_routes(router: APIRouter) -> None:
             for offset in range(0, len(data), size):
                 if offset and offset % (size * 50) == 0:
                     current = await run_in_threadpool(authenticate_request, request)
-                    if current != principal:
+                    latest = await run_in_threadpool(
+                        _REPO.get, current.tenant_id, record_id
+                    )
+                    if current != principal or latest.version != record.version:
                         await socket.close(code=1008)
                         return
                 await asyncio.wait_for(
@@ -268,7 +267,14 @@ def _register_routes(router: APIRouter) -> None:
             await socket.close(code=1000)
         except WebSocketDisconnect:
             return
-        except (HTTPException, TimeoutError, ValueError, KeyError):
+        except (
+            HTTPException,
+            TimeoutError,
+            ValueError,
+            KeyError,
+            CrossTenantAccessError,
+            RecordNotFoundError,
+        ):
             await socket.close(code=1008)
 
     @router.post("")
