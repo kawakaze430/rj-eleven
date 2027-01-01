@@ -182,14 +182,32 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
     )
     assert client.post(path, headers=headers, json=body).status_code == 503
 
+    # Fill the real database bucket with a future timestamp so slow CI cannot
+    # refill it between the write and the HTTP request.
+    with sqlite3.connect(db_file) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO prod_rate_buckets VALUES (?, ?, 0, 4102444800)",
+            ("tenant-a", "R02-F01"),
+        )
+    throttled = client.post(alias, headers=headers, json=body)
+    assert throttled.status_code == 429
+    assert int(throttled.headers["Retry-After"]) > 0
+    reset_resilience_state()
+
+    revoke = False
+
     class Worker(BaseHTTPRequestHandler):
         def do_POST(self):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert self.headers["Authorization"] == "Bearer " + token
             assert self.headers["X-Request-SHA256"] == canonical_sha256(data)
             assert data["tenant"] == "tenant-a" and data["feature"] == "R02-F01"
-            seen.append(data)
-            digest = canonical_sha256(data) if len(seen) > 1 else "wrong"
+            if revoke:
+                provision_membership("tenant-a", "actor-a", ["member"], active=False)
+                digest = canonical_sha256(data)
+            else:
+                seen.append(data)
+                digest = canonical_sha256(data) if len(seen) > 1 else "wrong"
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -203,6 +221,22 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
             assert client.post(path, headers=headers, json=body).status_code == 502
             assert client.get(alias, headers=headers).json()["items"] == []
             assert get_tenant_usage_total("tenant-a", "R02-F01") == 0
+            # The worker returns a valid result after membership is revoked.
+            # The same idempotency key must remain reusable after restoration.
+            revoke = True
+            rejected = client.post(alias, headers=headers, json=body)
+            assert rejected.status_code == 401, rejected.text
+            with sqlite3.connect(db_file) as conn:
+                assert (
+                    conn.execute("SELECT COUNT(*) FROM prod_record_events").fetchone()[
+                        0
+                    ]
+                    == 0
+                )
+            assert get_tenant_usage_total("tenant-a", "R02-F01") == 0
+            assert client.get(path, headers={"x-api-key": viewer}).json()["items"] == []
+            provision_membership("tenant-a", "actor-a", ["admin", "member", "viewer"])
+            revoke = False
             response = client.post(path, headers=headers, json=body)
             assert response.status_code == 201, response.text
             record = response.json()
