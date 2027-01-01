@@ -27,6 +27,7 @@ from core.prod_auth_guard import (
     require_roles,
 )
 from core.studio_provider import WorkerResult, decode_pcm, invoke
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -86,7 +87,10 @@ class VoiceCloneUpdateRequest(BaseModel):
 
 
 def _serialize(
-    rec: FeatureRecord, *, event: dict[str, Any] | None = None
+    rec: FeatureRecord,
+    *,
+    event: dict[str, Any] | None = None,
+    usage_total: int | None = None,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": rec.id,
@@ -105,7 +109,9 @@ def _serialize(
         "latency_ms": rec.latency_ms,
         "created_at": rec.created_at,
         "updated_at": rec.updated_at,
-        "usage_total": get_tenant_usage_total(rec.tenant_id, FEATURE_ID),
+        "usage_total": get_tenant_usage_total(rec.tenant_id, FEATURE_ID)
+        if usage_total is None
+        else usage_total,
     }
     if event is not None:
         out["cloudevent"] = event
@@ -116,6 +122,61 @@ def _serialize(
             "Primary pool degraded. Result from configured secondary worker.",
         )
     return out
+
+
+def _active_key() -> tuple[str, bytes]:
+    identity = os.getenv("RJ_ELEVEN_F02_KEY_ID", "").strip()
+    try:
+        secret = base64.b64decode(os.getenv("RJ_ELEVEN_F02_AES_KEY", ""), validate=True)
+        if not identity or len(secret) != 32:
+            raise ValueError("Invalid key configuration")
+        return identity, secret
+    except ValueError as exc:
+        raise HTTPException(
+            503, "Voice credentials missing", headers=NO_STORE_HEADERS
+        ) from exc
+
+
+def _rotate_embedding(record: FeatureRecord) -> tuple[str, dict[str, str]]:
+    """Authenticate the existing envelope before any non-revocation edit."""
+    identity, active = _active_key()
+    previous = record.payload["embedding_key_id"]
+    model = record.payload["embedding_model"]
+    source = active
+    if previous != identity:
+        try:
+            keys = json.loads(os.getenv("RJ_ELEVEN_F02_PREVIOUS_KEYS", "{}"))
+            if not isinstance(keys, dict) or not isinstance(keys.get(previous), str):
+                raise ValueError("Missing prior key")
+            source = base64.b64decode(keys[previous], validate=True)
+            if len(source) != 32 or hmac.compare_digest(source, active):
+                raise ValueError("Invalid key rotation")
+        except ValueError as exc:
+            raise HTTPException(
+                503, "Previous voice key unavailable", headers=NO_STORE_HEADERS
+            ) from exc
+
+    def binding(label: str) -> bytes:
+        return canonical_sha256([record.tenant_id, record.id, label, model]).encode()
+
+    try:
+        plaintext = AESGCM(source).decrypt(
+            base64.b64decode(record.extras["embedding_nonce_b64"], validate=True),
+            base64.b64decode(record.extras["encrypted_embedding_b64"], validate=True),
+            binding(previous),
+        )
+    except (InvalidTag, ValueError) as exc:
+        raise HTTPException(
+            409, "Voice embedding verification failed", headers=NO_STORE_HEADERS
+        ) from exc
+    if previous == identity:
+        return identity, record.extras
+    nonce = secrets.token_bytes(12)
+    wrapped = AESGCM(active).encrypt(nonce, plaintext, binding(identity))
+    return identity, {
+        "embedding_nonce_b64": base64.b64encode(nonce).decode("ascii"),
+        "encrypted_embedding_b64": base64.b64encode(wrapped).decode("ascii"),
+    }
 
 
 def _register_routes(router: APIRouter) -> None:
@@ -160,16 +221,8 @@ def _register_routes(router: APIRouter) -> None:
             )
         voiceprint_sha256 = hashlib.sha256(samples).hexdigest()
         consent_key = os.getenv("RJ_ELEVEN_F02_CONSENT_SECRET", "").encode()
-        key_id = os.getenv("RJ_ELEVEN_F02_KEY_ID", "").strip()
-        try:
-            key = base64.b64decode(
-                os.getenv("RJ_ELEVEN_F02_AES_KEY", ""), validate=True
-            )
-        except ValueError as exc:
-            raise HTTPException(
-                503, "Invalid voice key", headers=NO_STORE_HEADERS
-            ) from exc
-        if len(consent_key) < 32 or not key_id or len(key) != 32:
+        key_id, key = _active_key()
+        if len(consent_key) < 32:
             raise HTTPException(
                 503, "Voice credentials missing", headers=NO_STORE_HEADERS
             )
@@ -303,8 +356,9 @@ def _register_routes(router: APIRouter) -> None:
         limit: int = 50,
     ):
         require_roles(principal, {"viewer"})
+        usage = get_tenant_usage_total(principal.tenant_id, FEATURE_ID)
         items = [
-            _serialize(r)
+            _serialize(r, usage_total=usage)
             for r in _REPO.list_for_tenant(principal.tenant_id, limit=limit)
         ]
         return JSONResponse(
@@ -367,8 +421,16 @@ def _register_routes(router: APIRouter) -> None:
             or body.target_language.lower() != current.payload["target_language"]
         ):
             raise HTTPException(409, "New consent required", headers=NO_STORE_HEADERS)
+        if body.expected_version != current.version:
+            raise HTTPException(409, "Version conflict", headers=NO_STORE_HEADERS)
+        if body.status == "revoked":
+            key_id = current.payload["embedding_key_id"]
+            envelope = {"encrypted_embedding_b64": "", "embedding_nonce_b64": ""}
+        else:
+            key_id, envelope = _rotate_embedding(current)
         updated_payload = {
             **current.payload,
+            "embedding_key_id": key_id,
             "voice_name": body.voice_name,
             "target_language": body.target_language.lower(),
         }
@@ -392,9 +454,7 @@ def _register_routes(router: APIRouter) -> None:
                 audit_checksum=checksum,
                 degraded_fallback=is_tenant_degraded(principal.tenant_id),
                 latency_ms=latency_ms,
-                extras={"encrypted_embedding_b64": "", "embedding_nonce_b64": ""}
-                if body.status == "revoked"
-                else current.extras,
+                extras=envelope,
             )
         except OptimisticLockError as exc:
             raise HTTPException(

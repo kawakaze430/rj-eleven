@@ -15,3 +15,11 @@ Provision RJ_ELEVEN_F02_KEY_ID and the corresponding RJ_ELEVEN_F02_AES_KEY (base
 Use the existing Foundation schema through migration 0037. No table changes are required. Back up the database before deploying both the API and updated client. Test creation, alias replay, a rejected request, event resume and deletion using isolated credentials. On rollback disable new requests, stop workers and restore the previous client and API together. Preserve the database and encryption keys for existing records. Soft deletion is not physical erasure.
 
 Capture a 1–30 second reference using Record in Studio or upload a mono PCM16 WAV. Recording stops after 30 seconds or on navigation. New recordings invalidate the previous consent fields. Obtain the signed receipt for the final audio before submitting.
+
+List requests read a single tenant usage total for all returned voice profiles.
+
+## Key rotation and revocation
+
+Before changing the active key, provision RJ_ELEVEN_F02_PREVIOUS_KEYS from the secret manager as a JSON object mapping earlier key IDs to their base64-encoded 32-byte keys. Assign a new active ID and new key together. A versioned metadata edit verifies the existing ciphertext and re-encrypts it with fresh randomness under the active key in the same database transaction. Missing prior material returns 503. Failed envelope authentication returns 409. Neither changes the record or bills the tenant. Verify the stored key IDs across all active profiles before retiring prior material. Changing configuration alone does not migrate inactive profiles.
+
+Revocation and deletion erase the nonce and ciphertext even during a key outage. Historical backups remain subject to the retention policy. An edit cannot un-revoke a profile.

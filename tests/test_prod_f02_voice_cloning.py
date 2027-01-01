@@ -232,7 +232,7 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
     assert int(throttled.headers["Retry-After"]) > 0
     reset_resilience_state()
 
-    revoke = False
+    revoke_during_inference = False
 
     class Worker(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -240,7 +240,7 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
             assert self.headers["Authorization"] == "Bearer " + token
             assert self.headers["X-Request-SHA256"] == canonical_sha256(data)
             assert data["tenant"] == "tenant-a" and data["feature"] == "R02-F02"
-            if revoke:
+            if revoke_during_inference:
                 provision_membership("tenant-a", "actor-a", ["member"], active=False)
                 digest = canonical_sha256(data)
             else:
@@ -261,7 +261,7 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
             assert get_tenant_usage_total("tenant-a", "R02-F02") == 0
             # The worker returns a valid result after membership is revoked.
             # The same idempotency key must remain reusable after restoration.
-            revoke = True
+            revoke_during_inference = True
             rejected = client.post(alias, headers=headers, json=body)
             assert rejected.status_code == 401, rejected.text
             with sqlite3.connect(db_file) as conn:
@@ -274,7 +274,7 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
             assert get_tenant_usage_total("tenant-a", "R02-F02") == 0
             assert client.get(path, headers={"x-api-key": viewer}).json()["items"] == []
             provision_membership("tenant-a", "actor-a", ["admin", "member", "viewer"])
-            revoke = False
+            revoke_during_inference = False
             response = client.post(path, headers=headers, json=body)
             assert response.status_code == 201, response.text
             record = response.json()
@@ -292,6 +292,8 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
                 == 422
             )
             assert record["version"] == 1 and record["usage_total"] == 1
+            listed = client.get(alias, headers=headers).json()["items"]
+            assert len(listed) == 1 and listed[0]["usage_total"] == 1
             assert audio not in response.text
             replay = client.post(alias, headers=headers, json=body)
             assert replay.status_code == 200 and replay.json()["id"] == rid
@@ -326,6 +328,55 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
                 "voice_name": "narrator",
                 "target_language": "en",
             }
+            edit = revoke | {"status": "ready", "voice_name": "dialogue"}
+            next_key = secrets.token_bytes(32)
+            monkeypatch.setenv(prefix + "_KEY_ID", "rotation-two")
+            monkeypatch.setenv(prefix + "_AES_KEY", base64.b64encode(next_key).decode())
+            monkeypatch.delenv(prefix + "_PREVIOUS_KEYS", raising=False)
+            assert (
+                client.put(f"{path}/{rid}", headers=headers, json=edit).status_code
+                == 503
+            )
+            monkeypatch.setenv(
+                prefix + "_PREVIOUS_KEYS",
+                json.dumps(
+                    {"rotation-one": base64.b64encode(secrets.token_bytes(32)).decode()}
+                ),
+            )
+            assert (
+                client.put(f"{path}/{rid}", headers=headers, json=edit).status_code
+                == 409
+            )
+            assert get_tenant_usage_total("tenant-a", "R02-F02") == 1
+            monkeypatch.setenv(
+                prefix + "_PREVIOUS_KEYS",
+                json.dumps({"rotation-one": base64.b64encode(aes).decode()}),
+            )
+            rotated = client.put(f"{alias}/{rid}", headers=headers, json=edit)
+            assert rotated.status_code == 200 and rotated.json()["version"] == 2
+            assert rotated.json()["payload"]["embedding_key_id"] == "rotation-two"
+            with sqlite3.connect(db_file) as conn:
+                new_enc, new_nonce = conn.execute(
+                    "SELECT encrypted_embedding_b64,embedding_nonce_b64 FROM rj_eleven_core_f02_state_f02 WHERE id=?",
+                    (rid,),
+                ).fetchone()
+            assert enc != new_enc and nonce != new_nonce
+            assert (
+                AESGCM(next_key).decrypt(
+                    base64.b64decode(new_nonce),
+                    base64.b64decode(new_enc),
+                    canonical_sha256(
+                        ["tenant-a", rid, "rotation-two", "speaker-v1"]
+                    ).encode(),
+                )
+                == raw
+            )
+            assert (
+                client.put(f"{path}/{rid}", headers=headers, json=edit).status_code
+                == 409
+            )
+            monkeypatch.delenv(prefix + "_AES_KEY")
+            revoke["expected_version"] = 2
             assert (
                 client.put(f"{path}/{rid}", headers=headers, json=revoke).status_code
                 == 200
@@ -334,7 +385,7 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
                 client.put(
                     f"{path}/{rid}",
                     headers=headers,
-                    json=revoke | {"expected_version": 2, "status": "ready"},
+                    json=revoke | {"expected_version": 3, "status": "ready"},
                 ).status_code
                 == 409
             )
@@ -346,6 +397,45 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
                 ).fetchone() == ("", "")
             assert client.delete(f"{path}/{rid}", headers=headers).status_code == 200
             assert client.post(alias, headers=headers, json=body).status_code == 409
+
+            # A direct delete must erase live biometric material without first
+            # requiring revocation or access to the encryption service.
+            monkeypatch.setenv(prefix + "_AES_KEY", base64.b64encode(next_key).decode())
+            new_idem = secrets.token_hex(12)
+            receipt = canonical_sha256(
+                [
+                    "F02:v1",
+                    "tenant-a",
+                    "actor-a",
+                    hashlib.sha256(pcm).hexdigest(),
+                    24000,
+                    "narrator",
+                    "en",
+                    expires,
+                    new_idem,
+                ]
+            )
+            other_record = client.post(
+                path,
+                headers=headers | {"Idempotency-Key": new_idem},
+                json=body
+                | {
+                    "consent_token_sha256": hmac.digest(
+                        issuer.encode(), receipt.encode(), "sha256"
+                    ).hex()
+                },
+            )
+            assert other_record.status_code == 201
+            fresh_id = other_record.json()["id"]
+            monkeypatch.delenv(prefix + "_AES_KEY")
+            assert (
+                client.delete(f"{alias}/{fresh_id}", headers=headers).status_code == 200
+            )
+            with sqlite3.connect(db_file) as conn:
+                assert conn.execute(
+                    "SELECT status, encrypted_embedding_b64, embedding_nonce_b64 FROM rj_eleven_core_f02_state_f02 WHERE id=?",
+                    (fresh_id,),
+                ).fetchone() == ("deleted", "", "")
         finally:
             server.shutdown()
             thread.join()
