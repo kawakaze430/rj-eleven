@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import secrets
+import ssl
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -110,7 +111,10 @@ class LipSyncUpdateRequest(BaseModel):
 
 
 def _serialize(
-    rec: FeatureRecord, *, event: dict[str, Any] | None = None
+    rec: FeatureRecord,
+    *,
+    event: dict[str, Any] | None = None,
+    usage_total: int | None = None,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": rec.id,
@@ -127,7 +131,9 @@ def _serialize(
         "latency_ms": rec.latency_ms,
         "created_at": rec.created_at,
         "updated_at": rec.updated_at,
-        "usage_total": get_tenant_usage_total(rec.tenant_id, FEATURE_ID),
+        "usage_total": get_tenant_usage_total(rec.tenant_id, FEATURE_ID)
+        if usage_total is None
+        else usage_total,
     }
     if event is not None:
         out["cloudevent"] = event
@@ -149,7 +155,15 @@ def _deliver(url: str, key: bytes, event: dict[str, Any]) -> bool:
         "Idempotency-Key": event["id"],
         "X-RJ-Signature": "sha256=" + signature,
     }
-    with httpx.Client(timeout=5, trust_env=False, follow_redirects=False) as client:
+    ca_file = os.getenv("RJ_ELEVEN_F04_WEBHOOK_CA_FILE")
+    try:
+        tls = ssl.create_default_context(cafile=ca_file) if ca_file else True
+    except OSError:
+        logging.getLogger(__name__).error("Dubbing webhook CA configuration is invalid")
+        return False
+    with httpx.Client(
+        timeout=5, trust_env=False, follow_redirects=False, verify=tls
+    ) as client:
         for attempt in range(1, 4):
             try:
                 with client.stream(
@@ -186,7 +200,7 @@ def _enqueue(
         )
 
 
-def _dispatch(tenant: str, record_id: str) -> None:
+def _dispatch(tenant: str, record_id: str) -> bool | None:
     url = os.getenv("RJ_ELEVEN_F04_WEBHOOK_URL", "")
     key = os.getenv("RJ_ELEVEN_F04_WEBHOOK_SECRET", "").encode()
     if (
@@ -214,12 +228,57 @@ def _dispatch(tenant: str, record_id: str) -> None:
         ).fetchone()
     if claimed is None:
         return
-    success = _deliver(url, key, json.loads(claimed[0]))
+    event = json.loads(claimed[0])
+    if event.get("tenantid") != tenant or event.get("subject") != record_id:
+        logging.getLogger(__name__).error("Dubbing outbox tenant or record mismatch")
+        success = False
+    else:
+        success = _deliver(url, key, event)
     with db_conn() as conn:
-        conn.execute(
+        changed = conn.execute(
             "UPDATE prod_dubbing_delivery SET delivered=?,lease_until=0 WHERE tenant_id=? AND record_id=? AND lease_until=?",
             (int(success), tenant, record_id, now + 120),
         )
+    return success and changed.rowcount == 1
+
+
+def recover_deliveries(limit: int = 25) -> dict[str, int]:
+    """Run one bounded recovery pass for the configured tenant and destination."""
+    if not 1 <= limit <= 100:
+        raise ValueError("Recovery limit must be between 1 and 100")
+    tenant = os.getenv("RJ_ELEVEN_F04_WEBHOOK_TENANT", "")
+    url = os.getenv("RJ_ELEVEN_F04_WEBHOOK_URL", "")
+    try:
+        endpoint = httpx.URL(url)
+    except httpx.InvalidURL as exc:
+        raise ValueError("Invalid recovery destination") from exc
+    if (
+        not tenant.strip()
+        or endpoint.scheme != "https"
+        or not endpoint.host
+        or endpoint.query
+        or endpoint.fragment
+        or endpoint.userinfo
+        or len(os.getenv("RJ_ELEVEN_F04_WEBHOOK_SECRET", "").encode()) < 32
+    ):
+        raise ValueError("Provision an HTTPS webhook, tenant and signing secret")
+    with db_conn() as conn:
+        records = conn.execute(
+            "SELECT d.record_id FROM prod_dubbing_delivery d "
+            "JOIN rj_eleven_core_f04_state_f04 s ON s.id=d.record_id AND s.tenant_id=d.tenant_id "
+            "WHERE d.tenant_id=? AND d.destination_hash=? AND d.delivered=0 "
+            "AND d.lease_until<=? AND s.deleted_at IS NULL "
+            "ORDER BY d.lease_until,d.record_id LIMIT ?",
+            (tenant, canonical_sha256(url), time.time(), limit),
+        ).fetchall()
+    counts = {"delivered": 0, "failed": 0, "unavailable": 0}
+    for record in records:
+        result = _dispatch(tenant, record[0])
+        outcome = (
+            "unavailable" if result is None else "delivered" if result else "failed"
+        )
+        counts[outcome] += 1
+    return counts
 
 
 def _register_routes(router: APIRouter) -> None:
@@ -419,8 +478,9 @@ def _register_routes(router: APIRouter) -> None:
         limit: int = 50,
     ):
         require_roles(principal, {"viewer"})
+        usage = get_tenant_usage_total(principal.tenant_id, FEATURE_ID)
         items = [
-            _serialize(r)
+            _serialize(r, usage_total=usage)
             for r in _REPO.list_for_tenant(principal.tenant_id, limit=limit)
         ]
         return JSONResponse(
@@ -602,3 +662,17 @@ alias_router = APIRouter(
 )
 _register_routes(router)
 _register_routes(alias_router)
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Recover pending Studio dubbing webhooks"
+    )
+    parser.add_argument("--recover", action="store_true", required=True)
+    parser.add_argument("--limit", type=int, default=25)
+    args = parser.parse_args()
+    report = recover_deliveries(args.limit)
+    print(json.dumps(report, sort_keys=True))
+    raise SystemExit(1 if report["failed"] else 0)

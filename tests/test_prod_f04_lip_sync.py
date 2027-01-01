@@ -6,13 +6,18 @@ import base64
 import importlib
 import inspect
 import io
+import hmac
+import os
+import ssl
+import subprocess
+import sys
 import json
 import secrets
 import sqlite3
 import wave
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from typing import Any
 
 import numpy as np
@@ -33,7 +38,7 @@ from services.prod_batch1_domain import canonical_sha256, reset_resilience_state
 def _build_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[TestClient, str, str, str, str, Path]:
-    db_file = tmp_path / "r02_f04.sqlite3"
+    db_file = tmp_path / "omnivoice.db"
     for target in (db, config):
         monkeypatch.setattr(target, "DB_PATH", str(db_file))
     monkeypatch.setenv("RJ_ELEVEN_SIGNING_SECRET", secrets.token_hex(32))
@@ -269,6 +274,8 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
                 == 422
             )
             assert record["version"] == 1 and record["usage_total"] == 1
+            listed = client.get(alias, headers=headers).json()["items"]
+            assert len(listed) == 1 and listed[0]["usage_total"] == 1
             assert audio not in response.text
             replay = client.post(alias, headers=headers, json=body)
             assert replay.status_code == 200 and replay.json()["id"] == rid
@@ -295,35 +302,7 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
                 == 409
             )
 
-            # Reopen a persisted event as if the process stopped before dispatch.
-            from api.routers.prod_f04_lip_sync import _dispatch, _enqueue
-
-            target = "https://delivery.invalid/receiver"
-            _enqueue("tenant-a", rid, target, record["cloudevent"])
-            monkeypatch.setenv(prefix + "_WEBHOOK_SECRET", secrets.token_hex(32))
-            monkeypatch.setenv(prefix + "_WEBHOOK_TENANT", "tenant-a")
-            monkeypatch.setenv(prefix + "_WEBHOOK_URL", target)
-            attempts = []
-
-            def receiver(url, key, event):
-                attempts.append((url, event["id"]))
-                return len(attempts) > 1
-
-            monkeypatch.setattr("api.routers.prod_f04_lip_sync._deliver", receiver)
-            _dispatch("tenant-b", rid)
-            assert not attempts
-            _dispatch("tenant-a", rid)
-            _dispatch("tenant-a", rid)
-            _dispatch("tenant-a", rid)
-            assert attempts == [(target, record["cloudevent"]["id"])] * 2
-            with db.db_conn() as conn:
-                assert (
-                    conn.execute(
-                        "SELECT delivered FROM prod_dubbing_delivery WHERE record_id=?",
-                        (rid,),
-                    ).fetchone()[0]
-                    == 1
-                )
+            _exercise_recovery(tmp_path, monkeypatch, rid, record["cloudevent"])
             assert client.delete(f"{path}/{rid}", headers=headers).status_code == 200
             assert client.post(alias, headers=headers, json=body).status_code == 409
         finally:
@@ -332,8 +311,6 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
 
 
 def test_signed_notification_retries_with_stable_id():
-    import hmac
-
     from api.routers.prod_f04_lip_sync import _deliver
 
     key = secrets.token_bytes(32)
@@ -362,3 +339,134 @@ def test_signed_notification_retries_with_stable_id():
     assert hmac.compare_digest(
         signature, "sha256=" + hmac.digest(key, data, "sha256").hex()
     )
+
+
+def _https_context(directory: Path) -> ssl.SSLContext:
+    from datetime import datetime, timedelta, timezone
+    from ipaddress import ip_address
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    secret = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "localhost")])
+    now = datetime.now(timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(secret.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1"))]),
+            critical=False,
+        )
+        .sign(secret, hashes.SHA256())
+    )
+    cert_path = directory / "receiver.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path = directory / "receiver.key"
+    key_path.write_bytes(
+        secret.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert_path, key_path)
+    return context
+
+
+def _exercise_recovery(directory, monkeypatch, rid, event):
+    from api.routers.prod_f04_lip_sync import _enqueue, recover_deliveries
+
+    key = secrets.token_hex(32)
+    received = []
+    posted, release = Event(), Event()
+
+    class Receiver(BaseHTTPRequestHandler):
+        def do_POST(self):
+            data = self.rfile.read(int(self.headers["Content-Length"]))
+            received.append(
+                (self.headers["Idempotency-Key"], self.headers["X-RJ-Signature"], data)
+            )
+            if len(received) == 1:
+                posted.set()
+                release.wait(timeout=15)
+                return
+            self.send_response(204)
+            self.end_headers()
+
+    with HTTPServer(("127.0.0.1", 0), Receiver) as server:
+        server.socket = _https_context(directory).wrap_socket(
+            server.socket, server_side=True
+        )
+        destination = f"https://127.0.0.1:{server.server_port}/receive"
+        prefix = "RJ_ELEVEN_F04_WEBHOOK_"
+        monkeypatch.setenv(prefix + "SECRET", key)
+        monkeypatch.setenv(prefix + "TENANT", "tenant-b")
+        monkeypatch.setenv(prefix + "URL", destination)
+        monkeypatch.setenv(prefix + "CA_FILE", str(directory / "receiver.pem"))
+        _enqueue("tenant-a", rid, destination, event)
+        empty = {"delivered": 0, "failed": 0, "unavailable": 0}
+        assert recover_deliveries() == empty
+        with pytest.raises(ValueError):
+            recover_deliveries(0)
+        monkeypatch.setenv(prefix + "TENANT", "tenant-a")
+        monkeypatch.setenv(prefix + "URL", destination + "/changed")
+        assert recover_deliveries() == empty
+        monkeypatch.setenv(prefix + "URL", destination)
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+        thread.start()
+        command = [
+            sys.executable,
+            "-m",
+            "api.routers.prod_f04_lip_sync",
+            "--recover",
+            "--limit",
+            "1",
+        ]
+        cwd = Path(__file__).resolve().parents[1] / "backend"
+        environment = {**os.environ, "OMNIVOICE_DATA_DIR": str(directory)}
+        try:
+            # Stop only the test child between receiver acceptance and acknowledgement.
+            with subprocess.Popen(command, cwd=cwd, env=environment) as child:
+                try:
+                    assert posted.wait(timeout=20)
+                finally:
+                    child.kill()
+                    child.wait(timeout=10)
+                    release.set()
+            assert child.returncode != 0
+            assert recover_deliveries() == empty
+            # Advance the persisted lease to expiry without a wall-clock delay.
+            with db.db_conn() as conn:
+                changed = conn.execute(
+                    "UPDATE prod_dubbing_delivery SET lease_until=1 WHERE record_id=? AND lease_until>1 AND delivered=0",
+                    (rid,),
+                )
+                assert changed.rowcount == 1
+            result = subprocess.run(
+                command,
+                cwd=cwd,
+                env=environment,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=True,
+            )
+            assert json.loads(result.stdout) == empty | {"delivered": 1}
+            assert recover_deliveries() == empty
+        finally:
+            server.shutdown()
+            thread.join()
+        assert len(received) == 2 and received[0] == received[1]
+        identifier, signature, data = received[0]
+        assert identifier == event["id"] and json.loads(data) == event
+        assert hmac.compare_digest(
+            signature, "sha256=" + hmac.digest(key.encode(), data, "sha256").hex()
+        )
