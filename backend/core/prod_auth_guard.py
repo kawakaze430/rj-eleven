@@ -16,6 +16,7 @@ import os
 import secrets
 import sqlite3
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Iterable
@@ -270,15 +271,27 @@ def _fail(status_code: int, code: str, message: str) -> HTTPException:
     )
 
 
-def _authenticate_api_key(raw_key: str) -> AuthenticatedPrincipal:
+@contextmanager
+def _credential_reader(transaction: sqlite3.Connection | None):
+    # executescript commits an open transaction. Only bootstrap on initial auth.
+    if transaction is not None:
+        yield transaction
+        return
+    with db_conn() as conn:
+        init_prod_auth_tables(conn)
+        yield conn
+
+
+def _authenticate_api_key(
+    raw_key: str, transaction: sqlite3.Connection | None
+) -> AuthenticatedPrincipal:
     try:
         digest = hash_api_key(raw_key)
     except RuntimeError as exc:
         raise _fail(
             503, "AUTH_UNAVAILABLE", "Credential verification is unavailable"
         ) from exc
-    with db_conn() as conn:
-        init_prod_auth_tables(conn)
+    with _credential_reader(transaction) as conn:
         row = conn.execute(
             """
             SELECT k.*, m.active, m.roles_json AS membership_roles
@@ -316,7 +329,9 @@ def _authenticate_api_key(raw_key: str) -> AuthenticatedPrincipal:
     )
 
 
-def _authenticate_signed_token(token: str, method: str) -> AuthenticatedPrincipal:
+def _authenticate_signed_token(
+    token: str, method: str, transaction: sqlite3.Connection | None
+) -> AuthenticatedPrincipal:
     payload = verify_signed_token(token)
     if payload is None:
         raise _fail(401, "UNAUTHENTICATED", "Invalid or expired bearer/session token")
@@ -325,8 +340,7 @@ def _authenticate_signed_token(token: str, method: str) -> AuthenticatedPrincipa
     jti = str(payload.get("jti", "")).strip()
     if not tenant_id or not actor_id:
         raise _fail(401, "UNAUTHENTICATED", "Malformed token claims")
-    with db_conn() as conn:
-        init_prod_auth_tables(conn)
+    with _credential_reader(transaction) as conn:
         row = conn.execute(
             """
             SELECT membership_id, roles_json, active
@@ -351,6 +365,22 @@ def _authenticate_signed_token(token: str, method: str) -> AuthenticatedPrincipa
 
 def authenticate_request(request: Request) -> AuthenticatedPrincipal:
     """Extract and verify real credentials; fail closed on missing/spoofed headers."""
+    return _authenticate(request, None)
+
+
+def recheck_command_access(
+    request: Request, principal: AuthenticatedPrincipal, transaction: sqlite3.Connection
+) -> None:
+    """Abort record, event and billing changes if authorization changed during I/O."""
+    if not transaction.in_transaction:
+        raise RuntimeError("Studio authorization must run under the write lock")
+    if _authenticate(request, transaction) != principal:
+        raise _fail(403, "AUTH_CHANGED", "Authorization changed during the command")
+
+
+def _authenticate(
+    request: Request, transaction: sqlite3.Connection | None
+) -> AuthenticatedPrincipal:
     api_key = (
         request.headers.get("x-api-key") or request.headers.get("xi-api-key") or ""
     ).strip()
@@ -359,18 +389,20 @@ def authenticate_request(request: Request) -> AuthenticatedPrincipal:
 
     principal: AuthenticatedPrincipal | None = None
     if api_key:
-        principal = _authenticate_api_key(api_key)
+        principal = _authenticate_api_key(api_key, transaction)
     elif auth_header.lower().startswith("bearer "):
         token = auth_header[7:].strip()
         if not token:
             raise _fail(401, "UNAUTHENTICATED", "Empty bearer token")
-        principal = _authenticate_signed_token(token, "bearer")
+        principal = _authenticate_signed_token(token, "bearer", transaction)
     elif session_cookie:
         if request.method not in SAFE_HTTP_METHODS and not cookie_csrf_allowed(request):
             raise _fail(
                 403, "CSRF_REJECTED", "Invalid session request origin or CSRF marker"
             )
-        principal = _authenticate_signed_token(session_cookie, "session_cookie")
+        principal = _authenticate_signed_token(
+            session_cookie, "session_cookie", transaction
+        )
     else:
         raise _fail(
             401,

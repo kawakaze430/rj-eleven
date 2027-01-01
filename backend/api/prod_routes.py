@@ -12,7 +12,7 @@ import re
 import time
 from types import ModuleType
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from starlette.concurrency import run_in_threadpool
@@ -23,6 +23,7 @@ from core.prod_auth_guard import (
     AuthenticatedPrincipal,
     NO_STORE_HEADERS,
     authenticate_request,
+    recheck_command_access,
     record_immutable_usage,
     require_roles,
 )
@@ -42,6 +43,7 @@ def _command(endpoint, feature_id: str, method: str):
     @wraps(endpoint)
     def handle(**kwargs):
         principal = kwargs["principal"]
+        request = kwargs.pop("studio_request")
         if method == "POST":
             key = kwargs.get("idempotency_key")
             if not key or not key.strip() or len(key) > 256:
@@ -59,6 +61,8 @@ def _command(endpoint, feature_id: str, method: str):
                     record_immutable_usage(
                         principal.tenant_id, feature_id, principal.actor_id, "update"
                     )
+                if cmd.changed:
+                    recheck_command_access(request, principal, cmd.conn)
                 return response
         except OptimisticLockError as exc:
             raise HTTPException(
@@ -74,7 +78,13 @@ def _command(endpoint, feature_id: str, method: str):
             ) from exc
 
     # The Pydantic request classes are local to the feature module.
-    handle.__dict__["__signature__"] = inspect.signature(endpoint, eval_str=True)
+    signature = inspect.signature(endpoint, eval_str=True)
+    injected = inspect.Parameter(
+        "studio_request", inspect.Parameter.KEYWORD_ONLY, annotation=Request
+    )
+    handle.__dict__["__signature__"] = signature.replace(
+        parameters=[*signature.parameters.values(), injected]
+    )
     return handle
 
 
@@ -90,6 +100,7 @@ def _changes(tenant_id: str, feature_id: str, record_id: str, since: int):
 def _stream(module: ModuleType):
     async def events(
         record_id: str,
+        request: Request,
         principal: AuthenticatedPrincipal = Depends(authenticate_request),
         last_event_id: int = Header(default=0, ge=0, le=2**63 - 1),
         follow: int = Query(default=0, ge=0, le=30),
@@ -115,6 +126,13 @@ def _stream(module: ModuleType):
                 rows = await run_in_threadpool(
                     _changes, principal.tenant_id, module.FEATURE_ID, record_id, cursor
                 )
+                if rows and follow:
+                    try:
+                        current = await run_in_threadpool(authenticate_request, request)
+                    except HTTPException:
+                        return
+                    if current != principal:
+                        return
                 for row in rows:
                     cursor = row["version"]
                     event = {

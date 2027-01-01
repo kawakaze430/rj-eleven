@@ -15,6 +15,7 @@ import imageio_ffmpeg
 import numpy as np
 from fastapi import HTTPException
 from pydantic import Field
+from services.ffmpeg_utils import local_inputs_only
 from services.prod_batch11_domain import evaluate_broadcast_mastering_qc
 
 from core.prod_auth_guard import NO_STORE_HEADERS
@@ -50,24 +51,27 @@ def integrated_loudness(pcm: bytes, rate: int) -> float:
     try:
         binary = shutil.which("ffmpeg") or imageio_ffmpeg.get_ffmpeg_exe()
         result = subprocess.run(
-            [
-                binary,
-                "-hide_banner",
-                "-nostdin",
-                "-f",
-                "s16le",
-                "-ar",
-                str(rate),
-                "-ac",
-                "1",
-                "-i",
-                "pipe:0",
-                "-af",
-                "ebur128=framelog=verbose",
-                "-f",
-                "null",
-                "-",
-            ],
+            local_inputs_only(
+                [
+                    binary,
+                    "-hide_banner",
+                    "-nostdin",
+                    "-f",
+                    "s16le",
+                    "-ar",
+                    str(rate),
+                    "-ac",
+                    "1",
+                    "-i",
+                    "pipe:0",
+                    "-af",
+                    "ebur128=framelog=verbose",
+                    "-f",
+                    "null",
+                    "-",
+                ],
+                tool="ffmpeg",
+            ),
             input=pcm,
             check=True,
             timeout=15,
