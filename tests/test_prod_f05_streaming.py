@@ -2,29 +2,37 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import importlib
 import inspect
+import io
+import secrets
 import sqlite3
+import wave
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
+from api.prod_routes import install_studio_routes
+from core import config, db
 from core.prod_auth_guard import (
     init_prod_auth_tables,
     provision_api_key,
     provision_membership,
 )
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from services.prod_batch1_domain import reset_resilience_state
+from starlette.websockets import WebSocketDisconnect
 
 
 def _build_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[TestClient, str, str, str, str, Path]:
     db_file = tmp_path / "r02_f05.sqlite3"
-    monkeypatch.setenv("OMNIVOICE_DB_PATH", str(db_file))
-    monkeypatch.setenv("RJ_ELEVEN_SIGNING_SECRET", "test-signing-secret-at-least-32-bytes-long-0001")
+    for target in (db, config):
+        monkeypatch.setattr(target, "DB_PATH", str(db_file))
+    monkeypatch.setenv("RJ_ELEVEN_SIGNING_SECRET", secrets.token_hex(32))
     reset_resilience_state()
 
     conn = sqlite3.connect(str(db_file))
@@ -48,25 +56,35 @@ def _build_client(
         conn.commit()
         conn.close()
 
-    provision_membership("tenant-a", "actor-a", ["admin", "member", "viewer"], active=True)
-    _, member_key = provision_api_key("tenant-a", "actor-a", ["admin", "member", "viewer"])
+    provision_membership(
+        "tenant-a", "actor-a", ["admin", "member", "viewer"], active=True
+    )
+    _, member_key = provision_api_key(
+        "tenant-a", "actor-a", ["admin", "member", "viewer"]
+    )
     provision_membership("tenant-a", "viewer-a", ["viewer"], active=True)
     _, viewer_key = provision_api_key("tenant-a", "viewer-a", ["viewer"])
 
     router_mod = importlib.import_module("api.routers.prod_f05_streaming")
     app = FastAPI()
-    app.include_router(router_mod.router)
-    app.include_router(router_mod.alias_router)
+    install_studio_routes(app)
     primary_prefix = router_mod.router.prefix
     alias_prefix = router_mod.alias_router.prefix
-    return TestClient(app), member_key, viewer_key, primary_prefix, alias_prefix, db_file
+    return (
+        TestClient(app),
+        member_key,
+        viewer_key,
+        primary_prefix,
+        alias_prefix,
+        db_file,
+    )
 
 
 def test_r02_f05_isolated_auth_validation_and_routes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client, member_key, viewer_key, primary_prefix, alias_prefix, db_file = _build_client(
-        tmp_path, monkeypatch
+    client, member_key, viewer_key, primary_prefix, alias_prefix, db_file = (
+        _build_client(tmp_path, monkeypatch)
     )
 
     # 1. Fail-closed 401 without credentials
@@ -90,7 +108,9 @@ def test_r02_f05_isolated_auth_validation_and_routes(
     assert "no-store" in list_alias.headers.get("cache-control", "").lower()
 
     # 4. Viewer role cannot mutate via POST (403 or 422 before/after auth)
-    viewer_post = client.post(primary_prefix, headers={"x-api-key": viewer_key}, json={})
+    viewer_post = client.post(
+        primary_prefix, headers={"x-api-key": viewer_key}, json={}
+    )
     assert viewer_post.status_code in (403, 422)
 
     # 5. Empty invalid payload rejected with 422
@@ -104,3 +124,62 @@ def test_r02_f05_isolated_auth_validation_and_routes(
     )
     assert missing.status_code == 404
     assert db_file.exists()
+
+
+@pytest.mark.parametrize("codec", ["pcm_16k", "pcm_24k", "ulaw_8000", "opus"])
+def test_binary_stream_and_fallback(tmp_path, monkeypatch, codec):
+    client, key, _, path, alias, _ = _build_client(tmp_path, monkeypatch)
+    source = io.BytesIO()
+    pcm = b"\x00\x01\x00\xff" * 2400
+    with wave.open(source, "wb") as stream:
+        stream.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+        stream.writeframes(pcm)
+    body = {
+        "stream_label": "clip",
+        "codec": codec,
+        "source_wav_b64": base64.b64encode(source.getvalue()).decode(),
+    }
+    headers = {"x-api-key": key, "Idempotency-Key": secrets.token_hex(16)}
+    assert (
+        client.post(path, json=body | {"policy_edges": []}, headers=headers).status_code
+        == 422
+    )
+    result = client.post(path, json=body, headers=headers)
+    assert result.status_code == 201, result.text
+    record = result.json()
+    assert "audio_b64" not in record["payload"]
+    assert client.post(alias, json=body, headers=headers).status_code == 200
+    url = alias + "/" + record["id"]
+    with client.websocket_connect(url + "/ws") as channel:
+        channel.send_text(key)
+        metadata = channel.receive_json()
+        size = {"pcm_16k": 640, "pcm_24k": 960, "ulaw_8000": 160, "opus": 4096}[codec]
+        frames = b"".join(
+            channel.receive_bytes() for _ in range(0, metadata["bytes"], size)
+        )
+    assert hashlib.sha256(frames).hexdigest() == metadata["sha256"]
+    assert frames == client.get(url + "/audio", headers=headers).content
+    if codec == "pcm_24k":
+        assert frames == pcm
+    provision_membership("tenant-b", "other", ["viewer"])
+    foreign = provision_api_key("tenant-b", "other", ["viewer"])[1]
+    for bad in [foreign, "invalid"]:
+        with client.websocket_connect(url + "/ws") as channel:
+            channel.send_text(bad)
+            with pytest.raises(WebSocketDisconnect) as denied:
+                channel.receive_json()
+            assert denied.value.code == 1008
+    assert (
+        client.put(
+            url,
+            json={
+                "expected_version": 1,
+                "codec": codec,
+                "target_ttfa_ms": 100,
+                "status": "paused",
+            },
+            headers=headers,
+        ).status_code
+        == 200
+    )
+    assert client.get(url + "/audio", headers=headers).status_code == 409

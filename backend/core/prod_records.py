@@ -2,20 +2,21 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import json
 import re
 import secrets
 import sqlite3
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, ClassVar
+
+from services.prod_batch1_domain import compute_audit_checksum
 
 from core.db import db_conn
 from core.prod_auth_guard import init_prod_auth_tables
 from core.prod_state import STATE_SQL
 from core.prod_transaction import current_command, studio_connection
-from services.prod_batch1_domain import compute_audit_checksum
 
 
 class IdempotencyConflictError(Exception):
@@ -219,6 +220,25 @@ class FeatureRepository:
             return self.result_type(record, created)
         return CreateResult(record, created)
 
+    def replay(self, tenant_id: str, key: str, digest: str) -> FeatureRecord | None:
+        """Avoid repeating inference on replay. create() still checks under the write lock."""
+        with self._connection(tenant_id) as conn:
+            row = conn.execute(
+                " ".join(
+                    (
+                        "SELECT * FROM",
+                        self._parent,
+                        "WHERE tenant_id=? AND idempotency_key=?",
+                    )
+                ),
+                (tenant_id, key),
+            ).fetchone()
+            if row is None:
+                return None
+            if row["deleted_at"] is not None or row["request_hash"] != digest:
+                raise IdempotencyConflictError("Idempotency-Key was already used")
+            return self._record(row)
+
     def create(
         self,
         *,
@@ -300,12 +320,40 @@ class FeatureRepository:
             return self._read(conn, tenant_id, record_id)
 
     def list_records(
-        self, tenant_id: str, *, limit: int = 50, offset: int = 0
+        self,
+        tenant_id: str,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        include_audio: bool = True,
     ) -> list[FeatureRecord]:
+        # Project media out in SQLite so a page of records never materializes all WAVs in Python.
+        projection = "*"
+        if not include_audio:
+            columns = (
+                "id",
+                "tenant_id",
+                "idempotency_key",
+                "request_hash",
+                "status",
+                "audit_checksum",
+                "version",
+                "degraded_fallback",
+                "latency_ms",
+                "created_at",
+                "updated_at",
+                *self.extra_cols,
+            )
+            projection = (
+                ", ".join(map(_identifier, columns))
+                + ", json_remove(payload_json, '$.audio_b64') AS payload_json"
+            )
         with self._connection(tenant_id) as conn:
             statement = " ".join(
                 (
-                    "SELECT * FROM",
+                    "SELECT",
+                    projection,
+                    "FROM",
                     self._parent,
                     "WHERE tenant_id=? AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
                 )

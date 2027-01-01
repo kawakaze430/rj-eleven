@@ -3,3 +3,5 @@
 16ac6d40c509ade30bb5f6a5f56a99873ddb14c0:docs/mobile.md:curl-auth-header:206
 # Pre-hardening synthetic signing fixture, now generated afresh per test.
 ec5688394221f49f869e254c5059080e042b8e79:tests/test_prod_auth_guard.py:generic-api-key:34
+# Historical synthetic fixture, replaced with a random test key.
+efcb5f2c3931482862df9c2d25989ba8e1e7f144:tests/test_prod_f05_streaming.py:generic-api-key:27

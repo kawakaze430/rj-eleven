@@ -1,3 +1,5 @@
+import StreamPlayer from './stream-player';
+import { StudioInputs, StudioAudio } from './studio-inputs';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, apiFetch } from '@/lib/api/client';
@@ -170,6 +172,7 @@ function Records({ feature, apiKey }: { feature: Feature; apiKey: string }) {
   const [items, setItems] = useState<StudioRecord[]>([]);
   const [editing, setEditing] = useState<StudioRecord | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [operation, renew] = useState(() => crypto.randomUUID());
   const [draft, setDraft] = useState('{}');
   const [notice, setNotice] = useState('');
   const pending = useRef<{ body: string; id: string } | null>(null);
@@ -197,6 +200,7 @@ function Records({ feature, apiKey }: { feature: Feature; apiKey: string }) {
   }, [run, reload]);
 
   function reset(record: StudioRecord | null) {
+    renew(crypto.randomUUID());
     setEditing(record);
     setDeleting(null);
     setDraft('{}');
@@ -219,7 +223,10 @@ function Records({ feature, apiKey }: { feature: Feature; apiKey: string }) {
               editing ? { ...input, expected_version: editing.version } : input,
             );
             if (!editing && pending.current?.body !== body)
-              pending.current = { body, id: crypto.randomUUID() };
+              pending.current = {
+                body,
+                id: feature.id === 'R02-F02' ? operation : crypto.randomUUID(),
+              };
             const path = feature.endpoint + (editing ? '/' + editing.id : '');
             const result = await request(
               apiKey,
@@ -237,6 +244,18 @@ function Records({ feature, apiKey }: { feature: Feature; apiKey: string }) {
           });
         }}
       >
+        {!editing && (
+          <fieldset disabled={busy}>
+            <StudioInputs
+              key={operation}
+              recent={items}
+              operation={operation}
+              draft={draft}
+              change={setDraft}
+              feature={feature.id}
+            />
+          </fieldset>
+        )}
         <label className="grid gap-2 text-sm">
           <span>
             {t('api_activity.request')} · {method} {feature.endpoint}
@@ -284,6 +303,19 @@ function Records({ feature, apiKey }: { feature: Feature; apiKey: string }) {
       <ul className="grid gap-2">
         {items.map((item) => (
           <li key={item.id} className="space-y-2 rounded-lg border border-border p-3">
+            {feature.id === 'R02-F05' && (
+              <StreamPlayer
+                path={feature.endpoint + '/' + item.id}
+                apiKey={apiKey}
+                key={'stream' + item.version}
+              />
+            )}
+            <StudioAudio
+              key={item.version}
+              feature={feature.id}
+              path={feature.endpoint + '/' + item.id}
+              apiKey={apiKey}
+            />
             <details>
               <summary className="cursor-pointer break-all">
                 {item.id} · v{item.version} · {item.status}
