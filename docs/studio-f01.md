@@ -13,3 +13,5 @@ The worker receives text, language_code, voice_profile_id, sample_rate_hz, char_
 ## Deployment and recovery
 
 Use the existing Foundation schema through migration 0037. No table changes are required. Back up the database before deploying both the API and updated client. Test creation, alias replay, a rejected request, event resume and deletion using isolated credentials. On rollback disable new requests, stop workers and restore the previous client and API together. Preserve the database and encryption keys for existing records. Soft deletion is not physical erasure.
+
+List requests read one tenant usage total for the entire page. Billing applies once on creation and once per accepted edit. An idempotent replay incurs no extra charge.
