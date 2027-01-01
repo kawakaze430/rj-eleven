@@ -247,6 +247,7 @@ function Records({ feature, apiKey }: { feature: Feature; apiKey: string }) {
           <fieldset disabled={busy}>
             <StudioInputs
               key={operation}
+              recent={items}
               operation={operation}
               draft={draft}
               change={setDraft}

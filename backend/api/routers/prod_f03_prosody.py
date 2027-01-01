@@ -7,6 +7,7 @@ Mounted at both `/api/v2/rj_eleven/prosody` and exact roadmap slug alias
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import secrets
 import time
@@ -24,7 +25,7 @@ from core.prod_auth_guard import (
 from core.studio_render import render
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from services.prod_batch1_domain import (
     build_cloudevent,
     build_ses2_fallback_envelope,
@@ -49,7 +50,28 @@ EVENT_SOURCE = "/api/v2/rj_eleven/expressive-emotion-prosody-control"
 _REPO = SqliteBatch1Repository(FEATURE_ID)
 
 
-class ProsodyCreateRequest(BaseModel):
+class PitchKeyframe(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, strict=True)
+    position: float = Field(ge=0, le=1)
+    semitones: float = Field(ge=-12, le=12)
+
+
+class PitchEnvelope(BaseModel):
+    pitch_curve: list[PitchKeyframe] = Field(default_factory=list, max_length=128)
+
+    @field_validator("pitch_curve")
+    @classmethod
+    def ordered(cls, points: list[PitchKeyframe]) -> list[PitchKeyframe]:
+        if points and (
+            points[0].position != 0
+            or points[-1].position != 1
+            or any(a.position >= b.position for a, b in zip(points, points[1:]))
+        ):
+            raise ValueError("Pitch keyframes must increase from 0 to 1")
+        return points
+
+
+class ProsodyCreateRequest(PitchEnvelope):
     model_config = ConfigDict(
         extra="forbid", str_strip_whitespace=True, allow_inf_nan=False
     )
@@ -70,7 +92,7 @@ class ProsodyCreateRequest(BaseModel):
     )
 
 
-class ProsodyUpdateRequest(BaseModel):
+class ProsodyUpdateRequest(PitchEnvelope):
     model_config = ConfigDict(
         extra="forbid", str_strip_whitespace=True, allow_inf_nan=False
     )
@@ -132,7 +154,14 @@ def _register_routes(router: APIRouter) -> None:
         encoded = record.payload.get("audio_b64")
         if not encoded:
             raise HTTPException(404, "Audio not available", headers=NO_STORE_HEADERS)
-        data = base64.b64decode(encoded, validate=True)
+        try:
+            data = base64.b64decode(encoded, validate=True)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(500, "Corrupt audio", headers=NO_STORE_HEADERS) from exc
+        if hashlib.sha256(data).hexdigest() != record.payload.get("audio_sha256"):
+            raise HTTPException(
+                500, "Audio checksum mismatch", headers=NO_STORE_HEADERS
+            )
         chunks = (data[i : i + 65536] for i in range(0, len(data), 65536))
         return StreamingResponse(
             chunks,
@@ -187,6 +216,7 @@ def _register_routes(router: APIRouter) -> None:
             "pitch_semitones": body.pitch_semitones,
             "speaking_rate": body.speaking_rate,
             "energy_db": body.energy_db,
+            "pitch_curve": [point.model_dump() for point in body.pitch_curve],
         }
         payload.update(render(FEATURE_ID, principal.tenant_id, idem, payload, degraded))
         checksum = compute_audit_checksum(
@@ -270,7 +300,9 @@ def _register_routes(router: APIRouter) -> None:
         require_roles(principal, {"viewer"})
         items = [
             _serialize(r)
-            for r in _REPO.list_for_tenant(principal.tenant_id, limit=limit)
+            for r in _REPO.list_records(
+                principal.tenant_id, limit=limit, include_audio=False
+            )
         ]
         return JSONResponse(
             content={
@@ -327,6 +359,10 @@ def _register_routes(router: APIRouter) -> None:
                 headers=NO_STORE_HEADERS,
             ) from exc
 
+        if int(current.extras["lamport_clock"]) >= 9007199254740991:
+            raise HTTPException(
+                409, "Session clock exhausted", headers=NO_STORE_HEADERS
+            )
         cur_vec = json.loads(str(current.extras["vector_clock_json"]))
         clocks = reconcile_prosody_clocks(
             int(current.extras["lamport_clock"]),
@@ -341,6 +377,10 @@ def _register_routes(router: APIRouter) -> None:
             "speaking_rate": body.speaking_rate,
             "energy_db": body.energy_db,
         }
+        if "pitch_curve" in body.model_fields_set:
+            updated_payload["pitch_curve"] = [
+                point.model_dump() for point in body.pitch_curve
+            ]
         if current.version != body.expected_version:
             raise HTTPException(409, "Version conflict", headers=NO_STORE_HEADERS)
         degraded = is_tenant_degraded(principal.tenant_id)

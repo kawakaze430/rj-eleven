@@ -193,6 +193,25 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
     )
     assert client.post(path, headers=headers, json=body).status_code == 503
 
+    curve = [
+        {"position": 0, "semitones": -3},
+        {"position": 0.5, "semitones": 1},
+        {"position": 1, "semitones": -1},
+    ]
+    for bad_curve in [
+        curve[::-1],
+        curve[:2],
+        [curve[0], *curve],
+        [*curve[:2], {"position": 1, "semitones": 14}],
+    ]:
+        assert (
+            client.post(
+                path, headers=headers, json=body | {"pitch_curve": bad_curve}
+            ).status_code
+            == 422
+        )
+    body["pitch_curve"] = curve
+
     class Worker(BaseHTTPRequestHandler):
         def do_POST(self):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -232,6 +251,9 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
             )
             assert record["version"] == 1 and record["usage_total"] == 1
             assert audio not in response.text
+            catalog = client.get(alias, headers=headers).json()["items"]
+            assert len(catalog) == 1 and catalog[0]["id"] == rid
+            assert "audio_b64" not in catalog[0]["payload"]
             replay = client.post(alias, headers=headers, json=body)
             assert replay.status_code == 200 and replay.json()["id"] == rid
             changed = dict(body)
@@ -270,12 +292,39 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
             assert res.status_code == 200 and res.json()["lamport_clock"] == 11
             assert res.json()["vector_clock"] == {"actor-a": 1, "second": 1}
             assert seen[-1]["inputs"]["emotion"] == "calm"
+            assert seen[-1]["inputs"]["pitch_curve"] == curve
             assert (
                 client.put(f"{path}/{rid}", headers=headers, json=update).status_code
                 == 409
             )
             assert len(seen) == 3
+            from core.prod_state import set_tenant_degraded
 
+            set_tenant_degraded("tenant-a", True)
+            monkeypatch.delenv(prefix + "_FALLBACK_URL", raising=False)
+            fallback_headers = headers | {"Idempotency-Key": secrets.token_hex(12)}
+            assert (
+                client.post(alias, headers=fallback_headers, json=body).status_code
+                == 503
+            )
+            assert len(seen) == 3
+            monkeypatch.setenv(
+                prefix + "_FALLBACK_URL", f"http://127.0.0.1:{server.server_port}/cpu"
+            )
+            degraded = client.post(path, headers=fallback_headers, json=body)
+            assert degraded.status_code == 201 and degraded.json()["degraded_fallback"]
+            assert (
+                client.post(alias, headers=fallback_headers, json=body).status_code
+                == 200
+            )
+            assert len(seen) == 4
+
+            with sqlite3.connect(db_file) as conn:
+                conn.execute(
+                    "UPDATE rj_eleven_core_f03_state_f03 SET payload_json=json_set(payload_json, '$.audio_b64', ?) WHERE id=?",
+                    ("QUJD", rid),
+                )
+            assert client.get(url, headers=headers).status_code == 500
             assert client.delete(f"{path}/{rid}", headers=headers).status_code == 200
             assert client.post(alias, headers=headers, json=body).status_code == 409
         finally:

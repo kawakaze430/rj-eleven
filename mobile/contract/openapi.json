@@ -3988,6 +3988,29 @@
     "title": "PersistedJobEvents",
     "type": "object"
    },
+   "PitchKeyframe": {
+    "additionalProperties": false,
+    "properties": {
+     "position": {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Position",
+      "type": "number"
+     },
+     "semitones": {
+      "maximum": 12.0,
+      "minimum": -12.0,
+      "title": "Semitones",
+      "type": "number"
+     }
+    },
+    "required": [
+     "position",
+     "semitones"
+    ],
+    "title": "PitchKeyframe",
+    "type": "object"
+   },
    "PlsParseRequest": {
     "properties": {
      "text": {
@@ -4445,6 +4468,14 @@
       "title": "Language Code",
       "type": "string"
      },
+     "pitch_curve": {
+      "items": {
+       "$ref": "#/components/schemas/PitchKeyframe"
+      },
+      "maxItems": 128,
+      "title": "Pitch Curve",
+      "type": "array"
+     },
      "pitch_semitones": {
       "default": 0.0,
       "maximum": 12.0,
@@ -4579,6 +4610,14 @@
       "minimum": 0.0,
       "title": "Incoming Lamport Clock",
       "type": "integer"
+     },
+     "pitch_curve": {
+      "items": {
+       "$ref": "#/components/schemas/PitchKeyframe"
+      },
+      "maxItems": 128,
+      "title": "Pitch Curve",
+      "type": "array"
      },
      "pitch_semitones": {
       "default": 0.0,

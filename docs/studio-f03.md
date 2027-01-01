@@ -13,3 +13,7 @@ The worker receives text, voice_profile_id, language_code, sample_rate_hz, sessi
 ## Deployment and recovery
 
 Use the existing Foundation schema through migration 0037. No table changes are required. Back up the database before deploying both the API and updated client. Test creation, alias replay, a rejected request, event resume and deletion using isolated credentials. On rollback disable new requests, stop workers and restore the previous client and API together. Preserve the database and encryption keys for existing records. Soft deletion is not physical erasure.
+
+## Pitch envelopes
+
+Each pitch_curve point carries position (0–1 of the rendered utterance) and semitones (−12 to +12). Workers interpolate linearly between points, starting at 0 and ending at 1. An empty list uses the static pitch. PUT preserves the current curve when omitted. Send an empty list to clear it. Reload a conflicting version before applying edits.
