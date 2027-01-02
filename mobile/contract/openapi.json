@@ -6227,6 +6227,92 @@
     "title": "ValidationError",
     "type": "object"
    },
+   "VoiceCloneCreateRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "consent_expires_at": {
+      "exclusiveMinimum": 0.0,
+      "title": "Consent Expires At",
+      "type": "integer"
+     },
+     "consent_token_sha256": {
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Consent Token Sha256",
+      "type": "string"
+     },
+     "reference_audio_b64": {
+      "maxLength": 4000000,
+      "minLength": 8,
+      "title": "Reference Audio B64",
+      "type": "string"
+     },
+     "reference_duration_ms": {
+      "maximum": 30000.0,
+      "minimum": 1000.0,
+      "title": "Reference Duration Ms",
+      "type": "integer"
+     },
+     "target_language": {
+      "default": "en",
+      "maxLength": 16,
+      "minLength": 2,
+      "title": "Target Language",
+      "type": "string"
+     },
+     "voice_name": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Voice Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "voice_name",
+     "reference_audio_b64",
+     "reference_duration_ms",
+     "consent_expires_at",
+     "consent_token_sha256"
+    ],
+    "title": "VoiceCloneCreateRequest",
+    "type": "object"
+   },
+   "VoiceCloneUpdateRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "expected_version": {
+      "minimum": 1.0,
+      "title": "Expected Version",
+      "type": "integer"
+     },
+     "status": {
+      "default": "ready",
+      "pattern": "^(ready|degraded_fallback|revoked)$",
+      "title": "Status",
+      "type": "string"
+     },
+     "target_language": {
+      "maxLength": 16,
+      "minLength": 2,
+      "title": "Target Language",
+      "type": "string"
+     },
+     "voice_name": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Voice Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "expected_version",
+     "voice_name",
+     "target_language"
+    ],
+    "title": "VoiceCloneUpdateRequest",
+    "type": "object"
+   },
    "VoiceSettings": {
     "properties": {
      "similarity_boost": {
@@ -10371,6 +10457,293 @@
     "summary": "Sfx Status"
    }
   },
+  "/api/v2/rj_eleven/3-second-zero-shot-voice-cloning": {
+   "get": {
+    "operationId": "list_clones_api_v2_rj_eleven_3_second_zero_shot_voice_cloning_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Clones",
+    "tags": [
+     "prod-r02-f02-voice-cloning-alias"
+    ]
+   },
+   "post": {
+    "operationId": "create_clone_api_v2_rj_eleven_3_second_zero_shot_voice_cloning_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/VoiceCloneCreateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Clone",
+    "tags": [
+     "prod-r02-f02-voice-cloning-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/3-second-zero-shot-voice-cloning/{record_id}": {
+   "delete": {
+    "operationId": "delete_clone_api_v2_rj_eleven_3_second_zero_shot_voice_cloning__record_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Clone",
+    "tags": [
+     "prod-r02-f02-voice-cloning-alias"
+    ]
+   },
+   "get": {
+    "operationId": "get_clone_api_v2_rj_eleven_3_second_zero_shot_voice_cloning__record_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Clone",
+    "tags": [
+     "prod-r02-f02-voice-cloning-alias"
+    ]
+   },
+   "put": {
+    "operationId": "update_clone_api_v2_rj_eleven_3_second_zero_shot_voice_cloning__record_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/VoiceCloneUpdateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Update Clone",
+    "tags": [
+     "prod-r02-f02-voice-cloning-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/3-second-zero-shot-voice-cloning/{record_id}/events": {
+   "get": {
+    "description": "Replay committed changes and optionally follow for up to 30 seconds.",
+    "operationId": "stream_clone_events_api_v2_rj_eleven_3_second_zero_shot_voice_cloning__record_id__events_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "follow",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 30,
+       "minimum": 0,
+       "title": "Follow",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "last-event-id",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9223372036854775807,
+       "minimum": 0,
+       "title": "Last-Event-Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stream Clone Events",
+    "tags": [
+     "prod-r02-f02-voice-cloning-alias"
+    ]
+   }
+  },
   "/api/v2/rj_eleven/646-language-neural-tts": {
    "get": {
     "operationId": "list_tts_api_v2_rj_eleven_646_language_neural_tts_get",
@@ -11038,6 +11411,293 @@
     "summary": "Stream Tts Events",
     "tags": [
      "prod-r02-f01-tts"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/voice-cloning": {
+   "get": {
+    "operationId": "list_clones_api_v2_rj_eleven_voice_cloning_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Clones",
+    "tags": [
+     "prod-r02-f02-voice-cloning"
+    ]
+   },
+   "post": {
+    "operationId": "create_clone_api_v2_rj_eleven_voice_cloning_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/VoiceCloneCreateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Clone",
+    "tags": [
+     "prod-r02-f02-voice-cloning"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/voice-cloning/{record_id}": {
+   "delete": {
+    "operationId": "delete_clone_api_v2_rj_eleven_voice_cloning__record_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Clone",
+    "tags": [
+     "prod-r02-f02-voice-cloning"
+    ]
+   },
+   "get": {
+    "operationId": "get_clone_api_v2_rj_eleven_voice_cloning__record_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Clone",
+    "tags": [
+     "prod-r02-f02-voice-cloning"
+    ]
+   },
+   "put": {
+    "operationId": "update_clone_api_v2_rj_eleven_voice_cloning__record_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/VoiceCloneUpdateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Update Clone",
+    "tags": [
+     "prod-r02-f02-voice-cloning"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/voice-cloning/{record_id}/events": {
+   "get": {
+    "description": "Replay committed changes and optionally follow for up to 30 seconds.",
+    "operationId": "stream_clone_events_api_v2_rj_eleven_voice_cloning__record_id__events_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "follow",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 30,
+       "minimum": 0,
+       "title": "Follow",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "last-event-id",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9223372036854775807,
+       "minimum": 0,
+       "title": "Last-Event-Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stream Clone Events",
+    "tags": [
+     "prod-r02-f02-voice-cloning"
     ]
    }
   },

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from typing import Any
 from core.prod_records import FeatureRepository, initialize
 from core.prod_records import (
     CrossTenantAccessError as CrossTenantAccessError,
@@ -218,3 +219,18 @@ def init_batch1_tables(conn: sqlite3.Connection | None = None) -> None:
 class SqliteBatch1Repository(FeatureRepository):
     specs = _TABLE_SPECS
     schema = BATCH1_SCHEMA_SQL
+
+    def _write_version(
+        self, conn: sqlite3.Connection, current: FeatureRecord, fields: dict[str, Any]
+    ) -> None:
+        # The version guard and biometric erasure must be one SQLite write.
+        if self.feature_id == "R02-F02" and fields.get("status") in {
+            "revoked",
+            "deleted",
+        }:
+            fields = {
+                **fields,
+                "encrypted_embedding_b64": "",
+                "embedding_nonce_b64": "",
+            }
+        super()._write_version(conn, current, fields)

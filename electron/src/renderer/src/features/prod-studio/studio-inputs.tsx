@@ -3,6 +3,15 @@ import { useTranslation } from 'react-i18next';
 import { createObjectUrl, revokeObjectUrl } from '@/lib/audio/object-url';
 import { apiFetch } from '@/lib/api/client';
 
+export interface EditorProps {
+  values: Record<string, unknown>;
+  patch: (fields: Record<string, unknown>) => void;
+}
+const editors = import.meta.glob<import('react').ComponentType<EditorProps>>('./editor-*.tsx', {
+  eager: true,
+  import: 'default',
+});
+
 interface Control {
   name: string;
   label?: string;
@@ -16,6 +25,10 @@ interface Control {
 interface Panel {
   fields: Control[];
   playback?: boolean;
+  edit?: (
+    current: Record<string, unknown>,
+    data: Record<string, unknown>,
+  ) => Record<string, unknown>;
 }
 const panels = import.meta.glob<Panel>('./studio-panel-*.ts', { eager: true, import: 'default' });
 const panel = (feature: string) => panels['./studio-panel-' + feature + '.ts'];
@@ -42,6 +55,7 @@ export function StudioInputs({
   }, [draft]);
   useEffect(() => () => active.current?.abort(), []);
   const config = panel(feature);
+  const Extra = editors['./editor-' + feature + '.tsx'];
   if (!config) return null;
   let values: Record<string, unknown>;
   try {
@@ -50,14 +64,19 @@ export function StudioInputs({
   } catch {
     return null;
   }
-  const patch = (data: Record<string, unknown>) =>
-    change(JSON.stringify({ ...values, ...data }, null, 2));
+  const patch = (data: Record<string, unknown>, current = values) => {
+    const updated = config.edit ? config.edit(current, data) : { ...current, ...data };
+    const next = JSON.stringify(updated, null, 2);
+    latest.current = next;
+    change(next);
+  };
   const style = 'rounded-md border border-border bg-background px-2 py-1.5 text-sm w-full';
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       {feature === 'R02-F02' && (
         <code className="col-span-full break-all">Idempotency-Key · {operation}</code>
       )}
+      {Extra && <Extra values={values} patch={patch} />}
       {config.fields.map(({ name, label, kind, min, max, step, initial, choices }) => {
         const value = values[name] ?? initial ?? '';
         const caption = label ? t(label) : name;
@@ -82,6 +101,7 @@ export function StudioInputs({
                 onChange={(event) => {
                   const file = event.currentTarget.files?.[0];
                   active.current?.abort();
+                  if (config.edit) patch({ [name]: undefined });
                   if (!file) return;
                   if (file.size > (max ?? 12_000_000)) {
                     setBadFile(true);
@@ -93,7 +113,7 @@ export function StudioInputs({
                   setBadFile(false);
                   reader.onerror = () => {
                     setBadFile(true);
-                    patch({ [name]: undefined });
+                    if (!config.edit) patch({ [name]: undefined });
                   };
                   reader.onload = () => {
                     if (typeof reader.result !== 'string') return;
@@ -102,7 +122,7 @@ export function StudioInputs({
                       const current = JSON.parse(latest.current);
                       if (!current || typeof current !== 'object' || Array.isArray(current))
                         throw new Error('JSON');
-                      change(JSON.stringify({ ...current, [name]: encoded }, null, 2));
+                      patch({ [name]: encoded }, current);
                     } catch {
                       setBadFile(true);
                     }
