@@ -2619,6 +2619,36 @@
     "title": "DialogueInput",
     "type": "object"
    },
+   "DialogueTurn": {
+    "additionalProperties": false,
+    "properties": {
+     "pause_before_ms": {
+      "default": 150,
+      "maximum": 5000.0,
+      "minimum": 0.0,
+      "title": "Pause Before Ms",
+      "type": "integer"
+     },
+     "speaker_id": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Speaker Id",
+      "type": "string"
+     },
+     "text": {
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "speaker_id",
+     "text"
+    ],
+    "title": "DialogueTurn",
+    "type": "object"
+   },
    "DiarisationSelection": {
     "properties": {
      "engine_id": {
@@ -3999,6 +4029,67 @@
      "text"
     ],
     "title": "PlsParseRequest",
+    "type": "object"
+   },
+   "PodcastCreateRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "episode_title": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Episode Title",
+      "type": "string"
+     },
+     "memory_quota_mb": {
+      "default": 512,
+      "maximum": 2048.0,
+      "minimum": 128.0,
+      "title": "Memory Quota Mb",
+      "type": "integer"
+     },
+     "turns": {
+      "items": {
+       "$ref": "#/components/schemas/DialogueTurn"
+      },
+      "maxItems": 100,
+      "minItems": 2,
+      "title": "Turns",
+      "type": "array"
+     }
+    },
+    "required": [
+     "episode_title",
+     "turns"
+    ],
+    "title": "PodcastCreateRequest",
+    "type": "object"
+   },
+   "PodcastUpdateRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "episode_title": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Episode Title",
+      "type": "string"
+     },
+     "expected_version": {
+      "minimum": 1.0,
+      "title": "Expected Version",
+      "type": "integer"
+     },
+     "status": {
+      "default": "rendered",
+      "pattern": "^(rendered|degraded_fallback|published)$",
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "expected_version",
+     "episode_title"
+    ],
+    "title": "PodcastUpdateRequest",
     "type": "object"
    },
    "PreflightCheck": {
@@ -10712,6 +10803,692 @@
      }
     },
     "summary": "Catalog"
+   }
+  },
+  "/api/v2/rj_eleven/multi-speaker-podcast-synthesis": {
+   "get": {
+    "operationId": "list_podcasts_api_v2_rj_eleven_multi_speaker_podcast_synthesis_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Podcasts",
+    "tags": [
+     "prod-r02-f08-podcast-alias"
+    ]
+   },
+   "post": {
+    "operationId": "create_podcast_api_v2_rj_eleven_multi_speaker_podcast_synthesis_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PodcastCreateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Podcast",
+    "tags": [
+     "prod-r02-f08-podcast-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/multi-speaker-podcast-synthesis/{record_id}": {
+   "delete": {
+    "operationId": "delete_podcast_api_v2_rj_eleven_multi_speaker_podcast_synthesis__record_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Podcast",
+    "tags": [
+     "prod-r02-f08-podcast-alias"
+    ]
+   },
+   "get": {
+    "operationId": "get_podcast_api_v2_rj_eleven_multi_speaker_podcast_synthesis__record_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Podcast",
+    "tags": [
+     "prod-r02-f08-podcast-alias"
+    ]
+   },
+   "put": {
+    "operationId": "update_podcast_api_v2_rj_eleven_multi_speaker_podcast_synthesis__record_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PodcastUpdateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Update Podcast",
+    "tags": [
+     "prod-r02-f08-podcast-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/multi-speaker-podcast-synthesis/{record_id}/audio": {
+   "get": {
+    "operationId": "audio_api_v2_rj_eleven_multi_speaker_podcast_synthesis__record_id__audio_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "speaker_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Speaker Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Audio",
+    "tags": [
+     "prod-r02-f08-podcast-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/multi-speaker-podcast-synthesis/{record_id}/events": {
+   "get": {
+    "description": "Replay committed changes and optionally follow for up to 30 seconds.",
+    "operationId": "stream_podcast_events_api_v2_rj_eleven_multi_speaker_podcast_synthesis__record_id__events_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "follow",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 30,
+       "minimum": 0,
+       "title": "Follow",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "last-event-id",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9223372036854775807,
+       "minimum": 0,
+       "title": "Last-Event-Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stream Podcast Events",
+    "tags": [
+     "prod-r02-f08-podcast-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/podcast": {
+   "get": {
+    "operationId": "list_podcasts_api_v2_rj_eleven_podcast_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Podcasts",
+    "tags": [
+     "prod-r02-f08-podcast"
+    ]
+   },
+   "post": {
+    "operationId": "create_podcast_api_v2_rj_eleven_podcast_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PodcastCreateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Podcast",
+    "tags": [
+     "prod-r02-f08-podcast"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/podcast/{record_id}": {
+   "delete": {
+    "operationId": "delete_podcast_api_v2_rj_eleven_podcast__record_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Podcast",
+    "tags": [
+     "prod-r02-f08-podcast"
+    ]
+   },
+   "get": {
+    "operationId": "get_podcast_api_v2_rj_eleven_podcast__record_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Podcast",
+    "tags": [
+     "prod-r02-f08-podcast"
+    ]
+   },
+   "put": {
+    "operationId": "update_podcast_api_v2_rj_eleven_podcast__record_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PodcastUpdateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Update Podcast",
+    "tags": [
+     "prod-r02-f08-podcast"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/podcast/{record_id}/audio": {
+   "get": {
+    "operationId": "audio_api_v2_rj_eleven_podcast__record_id__audio_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "speaker_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Speaker Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Audio",
+    "tags": [
+     "prod-r02-f08-podcast"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/podcast/{record_id}/events": {
+   "get": {
+    "description": "Replay committed changes and optionally follow for up to 30 seconds.",
+    "operationId": "stream_podcast_events_api_v2_rj_eleven_podcast__record_id__events_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "follow",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 30,
+       "minimum": 0,
+       "title": "Follow",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "last-event-id",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9223372036854775807,
+       "minimum": 0,
+       "title": "Last-Event-Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stream Podcast Events",
+    "tags": [
+     "prod-r02-f08-podcast"
+    ]
    }
   },
   "/api/v2/rj_eleven/tts": {
