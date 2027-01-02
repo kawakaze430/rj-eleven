@@ -420,6 +420,20 @@ def _exercise_recovery(directory, monkeypatch, rid, event):
         monkeypatch.setenv(prefix + "URL", destination + "/changed")
         assert recover_deliveries() == empty
         monkeypatch.setenv(prefix + "URL", destination)
+        # A broken private CA must fail closed and yield to the next due
+        # record. Expire its retry deadline explicitly before crash recovery.
+        monkeypatch.setenv(prefix + "CA_FILE", str(directory / "missing.pem"))
+        assert recover_deliveries(1) == empty | {"failed": 1}
+        assert recover_deliveries(1) == empty
+        with db.db_conn() as conn:
+            assert (
+                conn.execute(
+                    "UPDATE prod_dubbing_delivery SET lease_until=1 WHERE record_id=? AND lease_until>1 AND delivered=0",
+                    (rid,),
+                ).rowcount
+                == 1
+            )
+        monkeypatch.setenv(prefix + "CA_FILE", str(directory / "receiver.pem"))
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
         thread.start()
         command = [
@@ -431,16 +445,39 @@ def _exercise_recovery(directory, monkeypatch, rid, event):
             "1",
         ]
         cwd = Path(__file__).resolve().parents[1] / "backend"
-        environment = {**os.environ, "OMNIVOICE_DATA_DIR": str(directory)}
+        # Run the operator entry point with only the test receiver and database.
+        # Do not inherit pytest plugin settings, provider secrets or user paths.
+        environment = {
+            name: os.environ[name]
+            for name in ("PATH", "SYSTEMROOT", "WINDIR", "LD_LIBRARY_PATH")
+            if name in os.environ
+        }
+        environment.update(
+            {
+                prefix + suffix: os.environ[prefix + suffix]
+                for suffix in ("SECRET", "TENANT", "URL", "CA_FILE")
+            }
+        )
+        environment.update(
+            OMNIVOICE_DATA_DIR=str(directory),
+            HOME=str(directory),
+            PYTHONPATH=str(cwd),
+            HF_HUB_OFFLINE="1",
+            OPENBLAS_NUM_THREADS="1",
+            OMP_NUM_THREADS="1",
+        )
         try:
             # Stop only the test child between receiver acceptance and acknowledgement.
-            with subprocess.Popen(command, cwd=cwd, env=environment) as child:
+            with subprocess.Popen(
+                command, cwd=cwd, env=environment, stderr=subprocess.PIPE, text=True
+            ) as child:
                 try:
-                    assert posted.wait(timeout=20)
+                    accepted = posted.wait(timeout=30)
                 finally:
                     child.kill()
-                    child.wait(timeout=10)
+                    _, diagnostics = child.communicate(timeout=10)
                     release.set()
+            assert accepted, diagnostics
             assert child.returncode != 0
             assert recover_deliveries() == empty
             # Advance the persisted lease to expiry without a wall-clock delay.

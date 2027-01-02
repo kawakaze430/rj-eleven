@@ -208,7 +208,7 @@ def _dispatch(tenant: str, record_id: str) -> bool | None:
         or not url.startswith("https://")
         or os.getenv("RJ_ELEVEN_F04_WEBHOOK_TENANT") != tenant
     ):
-        return
+        return None
     now = time.time()
     with db_conn() as conn:
         claimed = conn.execute(
@@ -227,7 +227,7 @@ def _dispatch(tenant: str, record_id: str) -> bool | None:
             ),
         ).fetchone()
     if claimed is None:
-        return
+        return None
     event = json.loads(claimed[0])
     if event.get("tenantid") != tenant or event.get("subject") != record_id:
         logging.getLogger(__name__).error("Dubbing outbox tenant or record mismatch")
@@ -236,8 +236,15 @@ def _dispatch(tenant: str, record_id: str) -> bool | None:
         success = _deliver(url, key, event)
     with db_conn() as conn:
         changed = conn.execute(
-            "UPDATE prod_dubbing_delivery SET delivered=?,lease_until=0 WHERE tenant_id=? AND record_id=? AND lease_until=?",
-            (int(success), tenant, record_id, now + 120),
+            "UPDATE prod_dubbing_delivery SET delivered=?,lease_until=? WHERE tenant_id=? AND record_id=? AND lease_until=?",
+            # A permanently failing event must not monopolize a bounded pass.
+            (
+                int(success),
+                0 if success else time.time() + 30,
+                tenant,
+                record_id,
+                now + 120,
+            ),
         )
     return success and changed.rowcount == 1
 

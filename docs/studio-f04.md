@@ -19,3 +19,5 @@ All records in a list response use the same tenant usage total.
 ## Manual recovery after an interruption
 
 With the same application data directory and webhook tenant, URL and secret, run `PYTHONPATH=backend python -m api.routers.prod_f04_lip_sync --recover --limit 25` from the repository root. The one-shot command selects only undelivered events for active records whose 120-second lease has expired and whose destination digest still matches. The limit is 1–100. It returns counts for delivered, failed and unavailable records and exits nonzero on delivery failure. Reconcile failures at the receiver using the original event ID. Repeating this command cannot redeliver acknowledged events. If the receiver uses a private CA, configure RJ_ELEVEN_F04_WEBHOOK_CA_FILE with the trust bundle. TLS certificate and hostname verification remain enabled.
+
+A failed delivery becomes eligible again after 30 seconds. This lets a bounded recovery pass reach other due records even when one destination keeps failing. A process that stops before recording the outcome leaves the original 120-second lease in place. Check the receiver by event ID before retrying.
