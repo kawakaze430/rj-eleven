@@ -3,25 +3,19 @@
 from __future__ import annotations
 
 import asyncio
-from functools import wraps
 import importlib
 import inspect
 import json
 import pkgutil
 import re
 import time
+from functools import wraps
 from types import ModuleType
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, StreamingResponse
-from fastapi.routing import APIRoute
-from starlette.concurrency import run_in_threadpool
-
-from api import routers
 from core.db import db_conn
 from core.prod_auth_guard import (
-    AuthenticatedPrincipal,
     NO_STORE_HEADERS,
+    AuthenticatedPrincipal,
     authenticate_request,
     recheck_command_access,
     record_immutable_usage,
@@ -29,10 +23,16 @@ from core.prod_auth_guard import (
 )
 from core.prod_records import (
     CrossTenantAccessError,
-    RecordNotFoundError,
     OptimisticLockError,
+    RecordNotFoundError,
 )
 from core.prod_transaction import studio_command
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.routing import APIRoute, APIWebSocketRoute
+from starlette.concurrency import run_in_threadpool
+
+from api import routers
 
 PREFIX = "/api/v2/rj_eleven"
 
@@ -187,6 +187,15 @@ def install_studio_routes(app: FastAPI) -> None:
                 raise ValueError(f"Invalid or duplicate Studio prefix {router.prefix}")
             seen.add(router.prefix)
             for route in router.routes:
+                if (
+                    isinstance(route, APIWebSocketRoute)
+                    and fid in {"R02-F03", "R02-F05"}
+                    and route.path == router.prefix + "/{record_id}/ws"
+                ):
+                    studio.add_api_websocket_route(
+                        route.path, route.endpoint, name=route.name
+                    )
+                    continue
                 if not isinstance(route, APIRoute) or len(route.methods) != 1:
                     raise ValueError(f"Invalid Studio route in {info.name}")
                 method = next(iter(route.methods))

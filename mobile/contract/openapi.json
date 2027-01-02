@@ -3988,6 +3988,29 @@
     "title": "PersistedJobEvents",
     "type": "object"
    },
+   "PitchKeyframe": {
+    "additionalProperties": false,
+    "properties": {
+     "position": {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Position",
+      "type": "number"
+     },
+     "semitones": {
+      "maximum": 12.0,
+      "minimum": -12.0,
+      "title": "Semitones",
+      "type": "number"
+     }
+    },
+    "required": [
+     "position",
+     "semitones"
+    ],
+    "title": "PitchKeyframe",
+    "type": "object"
+   },
    "PlsParseRequest": {
     "properties": {
      "text": {
@@ -4416,6 +4439,93 @@
     "title": "PronTestRequest",
     "type": "object"
    },
+   "ProsodyCreateRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "emotion": {
+      "pattern": "^(neutral|warm|urgent|calm|excited|whisper)$",
+      "title": "Emotion",
+      "type": "string"
+     },
+     "energy_db": {
+      "default": 0.0,
+      "maximum": 12.0,
+      "minimum": -12.0,
+      "title": "Energy Db",
+      "type": "number"
+     },
+     "incoming_lamport_clock": {
+      "default": 0,
+      "maximum": 9007199254740990.0,
+      "minimum": 0.0,
+      "title": "Incoming Lamport Clock",
+      "type": "integer"
+     },
+     "language_code": {
+      "maxLength": 16,
+      "minLength": 2,
+      "pattern": "^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$",
+      "title": "Language Code",
+      "type": "string"
+     },
+     "pitch_curve": {
+      "items": {
+       "$ref": "#/components/schemas/PitchKeyframe"
+      },
+      "maxItems": 128,
+      "title": "Pitch Curve",
+      "type": "array"
+     },
+     "pitch_semitones": {
+      "default": 0.0,
+      "maximum": 12.0,
+      "minimum": -12.0,
+      "title": "Pitch Semitones",
+      "type": "number"
+     },
+     "sample_rate_hz": {
+      "default": 24000,
+      "maximum": 48000.0,
+      "minimum": 8000.0,
+      "title": "Sample Rate Hz",
+      "type": "integer"
+     },
+     "session_name": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Session Name",
+      "type": "string"
+     },
+     "speaking_rate": {
+      "default": 1.0,
+      "maximum": 2.0,
+      "minimum": 0.5,
+      "title": "Speaking Rate",
+      "type": "number"
+     },
+     "text": {
+      "maxLength": 10000,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+     },
+     "voice_profile_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Voice Profile Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text",
+     "voice_profile_id",
+     "language_code",
+     "session_name",
+     "emotion"
+    ],
+    "title": "ProsodyCreateRequest",
+    "type": "object"
+   },
    "ProsodyMirrorRequest": {
     "properties": {
      "segments": {
@@ -4472,6 +4582,63 @@
      "end"
     ],
     "title": "ProsodyMirrorSegment",
+    "type": "object"
+   },
+   "ProsodyUpdateRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "emotion": {
+      "pattern": "^(neutral|warm|urgent|calm|excited|whisper)$",
+      "title": "Emotion",
+      "type": "string"
+     },
+     "energy_db": {
+      "default": 0.0,
+      "maximum": 12.0,
+      "minimum": -12.0,
+      "title": "Energy Db",
+      "type": "number"
+     },
+     "expected_version": {
+      "minimum": 1.0,
+      "title": "Expected Version",
+      "type": "integer"
+     },
+     "incoming_lamport_clock": {
+      "default": 0,
+      "maximum": 9007199254740990.0,
+      "minimum": 0.0,
+      "title": "Incoming Lamport Clock",
+      "type": "integer"
+     },
+     "pitch_curve": {
+      "items": {
+       "$ref": "#/components/schemas/PitchKeyframe"
+      },
+      "maxItems": 128,
+      "title": "Pitch Curve",
+      "type": "array"
+     },
+     "pitch_semitones": {
+      "default": 0.0,
+      "maximum": 12.0,
+      "minimum": -12.0,
+      "title": "Pitch Semitones",
+      "type": "number"
+     },
+     "speaking_rate": {
+      "default": 1.0,
+      "maximum": 2.0,
+      "minimum": 0.5,
+      "title": "Speaking Rate",
+      "type": "number"
+     }
+    },
+    "required": [
+     "expected_version",
+     "emotion"
+    ],
+    "title": "ProsodyUpdateRequest",
     "type": "object"
    },
    "RateFitReq": {
@@ -10712,6 +10879,660 @@
      }
     },
     "summary": "Catalog"
+   }
+  },
+  "/api/v2/rj_eleven/expressive-emotion-prosody-control": {
+   "get": {
+    "operationId": "list_prosody_api_v2_rj_eleven_expressive_emotion_prosody_control_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Prosody",
+    "tags": [
+     "prod-r02-f03-prosody-alias"
+    ]
+   },
+   "post": {
+    "operationId": "create_prosody_api_v2_rj_eleven_expressive_emotion_prosody_control_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProsodyCreateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Prosody",
+    "tags": [
+     "prod-r02-f03-prosody-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/expressive-emotion-prosody-control/{record_id}": {
+   "delete": {
+    "operationId": "delete_prosody_api_v2_rj_eleven_expressive_emotion_prosody_control__record_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Prosody",
+    "tags": [
+     "prod-r02-f03-prosody-alias"
+    ]
+   },
+   "get": {
+    "operationId": "get_prosody_api_v2_rj_eleven_expressive_emotion_prosody_control__record_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Prosody",
+    "tags": [
+     "prod-r02-f03-prosody-alias"
+    ]
+   },
+   "put": {
+    "operationId": "update_prosody_api_v2_rj_eleven_expressive_emotion_prosody_control__record_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProsodyUpdateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Update Prosody",
+    "tags": [
+     "prod-r02-f03-prosody-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/expressive-emotion-prosody-control/{record_id}/audio": {
+   "get": {
+    "operationId": "audio_api_v2_rj_eleven_expressive_emotion_prosody_control__record_id__audio_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Audio",
+    "tags": [
+     "prod-r02-f03-prosody-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/expressive-emotion-prosody-control/{record_id}/events": {
+   "get": {
+    "description": "Replay committed changes and optionally follow for up to 30 seconds.",
+    "operationId": "stream_prosody_events_api_v2_rj_eleven_expressive_emotion_prosody_control__record_id__events_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "follow",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 30,
+       "minimum": 0,
+       "title": "Follow",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "last-event-id",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9223372036854775807,
+       "minimum": 0,
+       "title": "Last-Event-Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stream Prosody Events",
+    "tags": [
+     "prod-r02-f03-prosody-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/prosody": {
+   "get": {
+    "operationId": "list_prosody_api_v2_rj_eleven_prosody_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Prosody",
+    "tags": [
+     "prod-r02-f03-prosody"
+    ]
+   },
+   "post": {
+    "operationId": "create_prosody_api_v2_rj_eleven_prosody_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProsodyCreateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Prosody",
+    "tags": [
+     "prod-r02-f03-prosody"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/prosody/{record_id}": {
+   "delete": {
+    "operationId": "delete_prosody_api_v2_rj_eleven_prosody__record_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Prosody",
+    "tags": [
+     "prod-r02-f03-prosody"
+    ]
+   },
+   "get": {
+    "operationId": "get_prosody_api_v2_rj_eleven_prosody__record_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Prosody",
+    "tags": [
+     "prod-r02-f03-prosody"
+    ]
+   },
+   "put": {
+    "operationId": "update_prosody_api_v2_rj_eleven_prosody__record_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProsodyUpdateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Update Prosody",
+    "tags": [
+     "prod-r02-f03-prosody"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/prosody/{record_id}/audio": {
+   "get": {
+    "operationId": "audio_api_v2_rj_eleven_prosody__record_id__audio_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Audio",
+    "tags": [
+     "prod-r02-f03-prosody"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/prosody/{record_id}/events": {
+   "get": {
+    "description": "Replay committed changes and optionally follow for up to 30 seconds.",
+    "operationId": "stream_prosody_events_api_v2_rj_eleven_prosody__record_id__events_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "follow",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 30,
+       "minimum": 0,
+       "title": "Follow",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "last-event-id",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9223372036854775807,
+       "minimum": 0,
+       "title": "Last-Event-Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stream Prosody Events",
+    "tags": [
+     "prod-r02-f03-prosody"
+    ]
    }
   },
   "/api/v2/rj_eleven/tts": {

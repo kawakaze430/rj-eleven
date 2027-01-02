@@ -5,3 +5,5 @@
 ec5688394221f49f869e254c5059080e042b8e79:tests/test_prod_auth_guard.py:generic-api-key:34
 # PR #6 originally used the synthetic Studio test fixture, since replaced by secrets.token_hex.
 3b2f7fcfe3b790c60b3facc68b301818a2e45480:tests/test_prod_f01_tts.py:generic-api-key:27
+# PR #8 originally used the synthetic Studio test fixture, since replaced by secrets.token_hex.
+4dfbf30a9393718ae98302d6b5b3441d69339cf3:tests/test_prod_f03_prosody.py:generic-api-key:27

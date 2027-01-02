@@ -1,3 +1,5 @@
+import { useProsodySync, editableControls } from './prosody-sync';
+import PitchCurve from './editor-R02-F03';
 import { StudioInputs, StudioAudio } from './studio-inputs';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -174,6 +176,22 @@ function Records({ feature, apiKey }: { feature: Feature; apiKey: string }) {
   const [operation, renew] = useState(() => crypto.randomUUID());
   const [draft, setDraft] = useState('{}');
   const [notice, setNotice] = useState('');
+  const prosody = feature.id === 'R02-F03' ? editing : null;
+  const { latest, offline } = useProsodySync(
+    apiKey,
+    feature.endpoint,
+    prosody?.id ?? '',
+    prosody?.version ?? 0,
+  );
+  let controls: Record<string, unknown> | undefined;
+  if (prosody) {
+    try {
+      controls = editableControls(JSON.parse(draft));
+    } catch {
+      // The JSON editor can temporarily contain an incomplete value.
+      controls = undefined;
+    }
+  }
   const pending = useRef<{ body: string; id: string } | null>(null);
   const reload = useCallback(
     async (signal: AbortSignal) => {
@@ -202,7 +220,11 @@ function Records({ feature, apiKey }: { feature: Feature; apiKey: string }) {
     renew(crypto.randomUUID());
     setEditing(record);
     setDeleting(null);
-    setDraft('{}');
+    setDraft(
+      record && feature.id === 'R02-F03'
+        ? JSON.stringify(editableControls(record.payload), null, 2)
+        : '{}',
+    );
     setNotice('');
   }
   const method = editing ? feature.update : 'POST';
@@ -212,7 +234,7 @@ function Records({ feature, apiKey }: { feature: Feature; apiKey: string }) {
         className="grid gap-2"
         onSubmit={(event) => {
           event.preventDefault();
-          if (busy) return;
+          if (busy || (prosody && latest)) return;
           void run(async (signal) => {
             setNotice('');
             const input = JSON.parse(draft);
@@ -243,6 +265,44 @@ function Records({ feature, apiKey }: { feature: Feature; apiKey: string }) {
           });
         }}
       >
+        {prosody && controls && (
+          <fieldset disabled={busy}>
+            <PitchCurve
+              values={controls}
+              patch={(change) =>
+                setDraft(JSON.stringify({ ...JSON.parse(draft), ...change }, null, 2))
+              }
+            />
+          </fieldset>
+        )}
+        {prosody && offline && <p role="alert">WebSocket · {t('common.error')}</p>}
+        {prosody && latest && (
+          <div role="alert" className="grid gap-2">
+            <span>
+              v{prosody.version} → v{latest.version}
+            </span>
+            <pre className="overflow-auto text-xs">{JSON.stringify(latest.controls, null, 2)}</pre>
+            <button
+              type="button"
+              disabled={busy}
+              className={button}
+              onClick={() => {
+                const next = { ...prosody, version: latest.version, payload: latest.controls };
+                setEditing(next);
+                setDraft(
+                  JSON.stringify(
+                    { ...latest.controls, incoming_lamport_clock: latest.clock },
+                    null,
+                    2,
+                  ),
+                );
+                void run(reload);
+              }}
+            >
+              {t('common.refresh')} · v{latest.version}
+            </button>
+          </div>
+        )}
         {!editing && (
           <fieldset disabled={busy}>
             <StudioInputs
@@ -270,7 +330,7 @@ function Records({ feature, apiKey }: { feature: Feature; apiKey: string }) {
           />
         </label>
         <div className="flex flex-wrap gap-2">
-          <button className={button} disabled={busy} type="submit">
+          <button className={button} disabled={busy || Boolean(prosody && latest)} type="submit">
             {t('common.save')} · {method}
           </button>
           {editing && (
