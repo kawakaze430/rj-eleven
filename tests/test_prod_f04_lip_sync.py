@@ -352,19 +352,58 @@ def _https_context(directory: Path) -> ssl.SSLContext:
     secret = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "localhost")])
     now = datetime.now(timezone.utc)
+    issuer = x509.Name(
+        [x509.NameAttribute(x509.NameOID.COMMON_NAME, "Test receiver CA")]
+    )
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    ca_id = x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key())
+    ca = (
+        x509.CertificateBuilder()
+        .subject_name(issuer)
+        .issuer_name(issuer)
+        .public_key(ca_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .add_extension(ca_id, critical=False)
+        .add_extension(
+            x509.KeyUsage(False, False, False, False, False, True, True, False, False),
+            critical=True,
+        )
+        .sign(ca_key, hashes.SHA256())
+    )
+    # Trust only a dedicated test issuer. The receiver is a separate TLS
+    # leaf, including the constraints required by strict OpenSSL policies.
+    (directory / "receiver-ca.pem").write_bytes(
+        ca.public_bytes(serialization.Encoding.PEM)
+    )
     cert = (
         x509.CertificateBuilder()
         .subject_name(name)
-        .issuer_name(name)
+        .issuer_name(issuer)
         .public_key(secret.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - timedelta(minutes=1))
         .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_id),
+            critical=False,
+        )
+        .add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(secret.public_key()),
+            critical=False,
+        )
+        .add_extension(
+            x509.ExtendedKeyUsage([x509.ExtendedKeyUsageOID.SERVER_AUTH]),
+            critical=False,
+        )
         .add_extension(
             x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1"))]),
             critical=False,
         )
-        .sign(secret, hashes.SHA256())
+        .sign(ca_key, hashes.SHA256())
     )
     cert_path = directory / "receiver.pem"
     cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
@@ -410,7 +449,7 @@ def _exercise_recovery(directory, monkeypatch, rid, event):
         monkeypatch.setenv(prefix + "SECRET", key)
         monkeypatch.setenv(prefix + "TENANT", "tenant-b")
         monkeypatch.setenv(prefix + "URL", destination)
-        monkeypatch.setenv(prefix + "CA_FILE", str(directory / "receiver.pem"))
+        monkeypatch.setenv(prefix + "CA_FILE", str(directory / "receiver-ca.pem"))
         _enqueue("tenant-a", rid, destination, event)
         empty = {"delivered": 0, "failed": 0, "unavailable": 0}
         assert recover_deliveries() == empty
@@ -433,7 +472,7 @@ def _exercise_recovery(directory, monkeypatch, rid, event):
                 ).rowcount
                 == 1
             )
-        monkeypatch.setenv(prefix + "CA_FILE", str(directory / "receiver.pem"))
+        monkeypatch.setenv(prefix + "CA_FILE", str(directory / "receiver-ca.pem"))
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
         thread.start()
         command = [

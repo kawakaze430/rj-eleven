@@ -4,8 +4,10 @@ DELETE /api/auth/session
 DELETE /api/mcp/bindings/{client_id}
 DELETE /api/settings/engines/{family}/{engine_id}/local-model
 DELETE /api/settings/hf-token
+DELETE /api/v2/rj_eleven/646-language-neural-tts/{record_id}
 DELETE /api/v2/rj_eleven/lip-sync-video-dubbing/{record_id}
 DELETE /api/v2/rj_eleven/lip-sync/{record_id}
+DELETE /api/v2/rj_eleven/tts/{record_id}
 DELETE /batch/jobs/{job_id}
 DELETE /calls/{call_id}
 DELETE /dub/history
@@ -66,6 +68,10 @@ GET /api/settings/storage
 GET /api/settings/storage/models-dir
 GET /api/settings/video-export
 GET /api/sfx/status
+GET /api/v2/rj_eleven/646-language-neural-tts
+GET /api/v2/rj_eleven/646-language-neural-tts/{record_id}
+GET /api/v2/rj_eleven/646-language-neural-tts/{record_id}/audio
+GET /api/v2/rj_eleven/646-language-neural-tts/{record_id}/events
 GET /api/v2/rj_eleven/catalog
 GET /api/v2/rj_eleven/lip-sync
 GET /api/v2/rj_eleven/lip-sync-video-dubbing
@@ -73,6 +79,10 @@ GET /api/v2/rj_eleven/lip-sync-video-dubbing/{record_id}
 GET /api/v2/rj_eleven/lip-sync-video-dubbing/{record_id}/events
 GET /api/v2/rj_eleven/lip-sync/{record_id}
 GET /api/v2/rj_eleven/lip-sync/{record_id}/events
+GET /api/v2/rj_eleven/tts
+GET /api/v2/rj_eleven/tts/{record_id}
+GET /api/v2/rj_eleven/tts/{record_id}/audio
+GET /api/v2/rj_eleven/tts/{record_id}/events
 GET /archetypes
 GET /archetypes/categories
 GET /archetypes/previews/status
@@ -254,8 +264,10 @@ POST /api/settings/llm-providers/{provider_id}/connect
 POST /api/settings/llm-providers/{provider_id}/test
 POST /api/settings/storage/temp/clear
 POST /api/sfx/generate
+POST /api/v2/rj_eleven/646-language-neural-tts
 POST /api/v2/rj_eleven/lip-sync
 POST /api/v2/rj_eleven/lip-sync-video-dubbing
+POST /api/v2/rj_eleven/tts
 POST /archetypes/previews/check
 POST /archetypes/{archetype_id}/use
 POST /audiobook
@@ -427,8 +439,10 @@ PUT /api/settings/perf/torch-compile-disabled
 PUT /api/settings/performance-profile
 PUT /api/settings/storage/models-dir
 PUT /api/settings/video-export
+PUT /api/v2/rj_eleven/646-language-neural-tts/{record_id}
 PUT /api/v2/rj_eleven/lip-sync-video-dubbing/{record_id}
 PUT /api/v2/rj_eleven/lip-sync/{record_id}
+PUT /api/v2/rj_eleven/tts/{record_id}
 PUT /archetypes/previews
 PUT /calls/settings
 PUT /dub/clip-takes/{job_id}/{lang}/{cue}

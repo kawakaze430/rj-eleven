@@ -320,12 +320,40 @@ class FeatureRepository:
             return self._read(conn, tenant_id, record_id)
 
     def list_records(
-        self, tenant_id: str, *, limit: int = 50, offset: int = 0
+        self,
+        tenant_id: str,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        include_audio: bool = True,
     ) -> list[FeatureRecord]:
+        # Project media out in SQLite so a page of records never materializes all WAVs in Python.
+        projection = "*"
+        if not include_audio:
+            columns = (
+                "id",
+                "tenant_id",
+                "idempotency_key",
+                "request_hash",
+                "status",
+                "audit_checksum",
+                "version",
+                "degraded_fallback",
+                "latency_ms",
+                "created_at",
+                "updated_at",
+                *self.extra_cols,
+            )
+            projection = (
+                ", ".join(map(_identifier, columns))
+                + ", json_remove(payload_json, '$.audio_b64') AS payload_json"
+            )
         with self._connection(tenant_id) as conn:
             statement = " ".join(
                 (
-                    "SELECT * FROM",
+                    "SELECT",
+                    projection,
+                    "FROM",
                     self._parent,
                     "WHERE tenant_id=? AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
                 )
