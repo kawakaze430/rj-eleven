@@ -16,7 +16,7 @@ Use the existing Foundation schema through migration 0037. No table changes are 
 
 ## Pitch envelopes
 
-Each pitch_curve point carries position (0–1 of the rendered utterance) and semitones (−12 to +12). Workers interpolate linearly between points, starting at 0 and ending at 1. An empty list uses the static pitch. PUT preserves the current curve when omitted. Send an empty list to clear it. Reload a conflicting version before applying edits.
+Each pitch_curve point carries position (0–1 of the rendered utterance) and semitones (−12 to +12). Workers interpolate linearly between points, starting at 0 and ending at 1. An empty list uses the static pitch. PUT preserves omitted pitch, speed, energy and curve values. Send explicit 0 for neutral pitch or energy and 1 for normal speed. Send an empty list to clear it. Reload a conflicting version before applying edits.
 
 ## Live editor protocol
 

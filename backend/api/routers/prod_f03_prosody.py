@@ -563,15 +563,17 @@ def _register_routes(router: APIRouter) -> None:
         )
         updated_payload = {
             **current.payload,
-            "emotion": body.emotion,
-            "pitch_semitones": body.pitch_semitones,
-            "speaking_rate": body.speaking_rate,
-            "energy_db": body.energy_db,
+            **body.model_dump(
+                include={
+                    "emotion",
+                    "pitch_semitones",
+                    "speaking_rate",
+                    "energy_db",
+                    "pitch_curve",
+                },
+                exclude_unset=True,
+            ),
         }
-        if "pitch_curve" in body.model_fields_set:
-            updated_payload["pitch_curve"] = [
-                point.model_dump() for point in body.pitch_curve
-            ]
         if current.version != body.expected_version:
             raise HTTPException(409, "Version conflict", headers=NO_STORE_HEADERS)
         degraded = is_tenant_degraded(principal.tenant_id)

@@ -164,6 +164,8 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
         "session_name": "scene",
         "emotion": "warm",
         "pitch_semitones": 2.5,
+        "speaking_rate": 1.25,
+        "energy_db": -3.0,
         "incoming_lamport_clock": 9,
         "text": "Read this",
         "voice_profile_id": "voice",
@@ -344,6 +346,16 @@ def test_worker_contract_and_transaction(tmp_path, monkeypatch):
                 assert revised["version"] == 2
                 assert revised["vector_clock"] == res.json()["vector_clock"]
                 assert revised["controls"]["emotion"] == "calm"
+                # Changing only emotion must preserve all other authored controls.
+                for field in (
+                    "pitch_semitones",
+                    "speaking_rate",
+                    "energy_db",
+                    "pitch_curve",
+                ):
+                    assert revised["controls"][field] == body[field]
+                    assert res.json()["payload"][field] == body[field]
+                    assert seen[-1]["inputs"][field] == body[field]
                 with pytest.raises(WebSocketDisconnect) as disconnected:
                     revoked.receive_bytes()
                 assert disconnected.value.code == 1008
