@@ -125,6 +125,112 @@
     "title": "AgentFitSegment",
     "type": "object"
    },
+   "AiRouterCreateRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "candidates": {
+      "items": {
+       "$ref": "#/components/schemas/ModelCandidate"
+      },
+      "maxItems": 20,
+      "minItems": 1,
+      "title": "Candidates",
+      "type": "array"
+     },
+     "max_cost_usd": {
+      "default": 0.05,
+      "exclusiveMinimum": 0.0,
+      "maximum": 100.0,
+      "title": "Max Cost Usd",
+      "type": "number"
+     },
+     "max_latency_ms": {
+      "default": 500.0,
+      "exclusiveMinimum": 0.0,
+      "maximum": 60000.0,
+      "title": "Max Latency Ms",
+      "type": "number"
+     },
+     "operation": {
+      "default": "llm",
+      "enum": [
+       "llm",
+       "tts"
+      ],
+      "title": "Operation",
+      "type": "string"
+     },
+     "prompt": {
+      "maxLength": 20000,
+      "minLength": 1,
+      "title": "Prompt",
+      "type": "string"
+     },
+     "weights": {
+      "default": [
+       0.6,
+       0.2,
+       0.2
+      ],
+      "maxItems": 3,
+      "minItems": 3,
+      "prefixItems": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "number"
+       },
+       {
+        "type": "number"
+       }
+      ],
+      "title": "Weights",
+      "type": "array"
+     }
+    },
+    "required": [
+     "prompt",
+     "candidates"
+    ],
+    "title": "AiRouterCreateRequest",
+    "type": "object"
+   },
+   "AiRouterUpdateRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "expected_version": {
+      "minimum": 1.0,
+      "title": "Expected Version",
+      "type": "integer"
+     },
+     "max_cost_usd": {
+      "exclusiveMinimum": 0.0,
+      "maximum": 100.0,
+      "title": "Max Cost Usd",
+      "type": "number"
+     },
+     "max_latency_ms": {
+      "exclusiveMinimum": 0.0,
+      "maximum": 60000.0,
+      "title": "Max Latency Ms",
+      "type": "number"
+     },
+     "status": {
+      "default": "routed",
+      "pattern": "^(routed|degraded_fallback|audited)$",
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "expected_version",
+     "max_cost_usd",
+     "max_latency_ms"
+    ],
+    "title": "AiRouterUpdateRequest",
+    "type": "object"
+   },
    "ArgosPackRequest": {
     "properties": {
      "job_id": {
@@ -3849,6 +3955,44 @@
      "label"
     ],
     "title": "MissingModel",
+    "type": "object"
+   },
+   "ModelCandidate": {
+    "additionalProperties": false,
+    "properties": {
+     "cost_usd": {
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Cost Usd",
+      "type": "number"
+     },
+     "latency_ms": {
+      "exclusiveMinimum": 0.0,
+      "maximum": 60000.0,
+      "title": "Latency Ms",
+      "type": "number"
+     },
+     "model_id": {
+      "maxLength": 120,
+      "minLength": 2,
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "title": "Model Id",
+      "type": "string"
+     },
+     "quality_score": {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Quality Score",
+      "type": "number"
+     }
+    },
+    "required": [
+     "model_id",
+     "cost_usd",
+     "latency_ms",
+     "quality_score"
+    ],
+    "title": "ModelCandidate",
     "type": "object"
    },
    "ModelStatusResponse": {
@@ -10698,6 +10842,333 @@
     ]
    }
   },
+  "/api/v2/rj_eleven/ai-router": {
+   "get": {
+    "operationId": "list_route_traces_api_v2_rj_eleven_ai_router_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Route Traces",
+    "tags": [
+     "prod-r02-f10-ai-router"
+    ]
+   },
+   "post": {
+    "operationId": "create_route_trace_api_v2_rj_eleven_ai_router_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AiRouterCreateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Route Trace",
+    "tags": [
+     "prod-r02-f10-ai-router"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/ai-router/{record_id}": {
+   "delete": {
+    "operationId": "delete_route_trace_api_v2_rj_eleven_ai_router__record_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Route Trace",
+    "tags": [
+     "prod-r02-f10-ai-router"
+    ]
+   },
+   "get": {
+    "operationId": "get_route_trace_api_v2_rj_eleven_ai_router__record_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Route Trace",
+    "tags": [
+     "prod-r02-f10-ai-router"
+    ]
+   },
+   "put": {
+    "operationId": "update_route_trace_api_v2_rj_eleven_ai_router__record_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AiRouterUpdateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Update Route Trace",
+    "tags": [
+     "prod-r02-f10-ai-router"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/ai-router/{record_id}/audio": {
+   "get": {
+    "operationId": "audio_api_v2_rj_eleven_ai_router__record_id__audio_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Audio",
+    "tags": [
+     "prod-r02-f10-ai-router"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/ai-router/{record_id}/events": {
+   "get": {
+    "description": "Replay committed changes and optionally follow for up to 30 seconds.",
+    "operationId": "stream_route_events_api_v2_rj_eleven_ai_router__record_id__events_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "follow",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 30,
+       "minimum": 0,
+       "title": "Follow",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "last-event-id",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9223372036854775807,
+       "minimum": 0,
+       "title": "Last-Event-Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stream Route Events",
+    "tags": [
+     "prod-r02-f10-ai-router"
+    ]
+   }
+  },
   "/api/v2/rj_eleven/catalog": {
    "get": {
     "operationId": "catalog_api_v2_rj_eleven_catalog_get",
@@ -10712,6 +11183,333 @@
      }
     },
     "summary": "Catalog"
+   }
+  },
+  "/api/v2/rj_eleven/r38-unified-ai-router-dlp-guardrails": {
+   "get": {
+    "operationId": "list_route_traces_api_v2_rj_eleven_r38_unified_ai_router_dlp_guardrails_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Route Traces",
+    "tags": [
+     "prod-r02-f10-ai-router-alias"
+    ]
+   },
+   "post": {
+    "operationId": "create_route_trace_api_v2_rj_eleven_r38_unified_ai_router_dlp_guardrails_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AiRouterCreateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Route Trace",
+    "tags": [
+     "prod-r02-f10-ai-router-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/r38-unified-ai-router-dlp-guardrails/{record_id}": {
+   "delete": {
+    "operationId": "delete_route_trace_api_v2_rj_eleven_r38_unified_ai_router_dlp_guardrails__record_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Route Trace",
+    "tags": [
+     "prod-r02-f10-ai-router-alias"
+    ]
+   },
+   "get": {
+    "operationId": "get_route_trace_api_v2_rj_eleven_r38_unified_ai_router_dlp_guardrails__record_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Route Trace",
+    "tags": [
+     "prod-r02-f10-ai-router-alias"
+    ]
+   },
+   "put": {
+    "operationId": "update_route_trace_api_v2_rj_eleven_r38_unified_ai_router_dlp_guardrails__record_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AiRouterUpdateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Update Route Trace",
+    "tags": [
+     "prod-r02-f10-ai-router-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/r38-unified-ai-router-dlp-guardrails/{record_id}/audio": {
+   "get": {
+    "operationId": "audio_api_v2_rj_eleven_r38_unified_ai_router_dlp_guardrails__record_id__audio_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Audio",
+    "tags": [
+     "prod-r02-f10-ai-router-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/r38-unified-ai-router-dlp-guardrails/{record_id}/events": {
+   "get": {
+    "description": "Replay committed changes and optionally follow for up to 30 seconds.",
+    "operationId": "stream_route_events_api_v2_rj_eleven_r38_unified_ai_router_dlp_guardrails__record_id__events_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "follow",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 30,
+       "minimum": 0,
+       "title": "Follow",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "last-event-id",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9223372036854775807,
+       "minimum": 0,
+       "title": "Last-Event-Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stream Route Events",
+    "tags": [
+     "prod-r02-f10-ai-router-alias"
+    ]
    }
   },
   "/api/v2/rj_eleven/tts": {
