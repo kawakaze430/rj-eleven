@@ -5359,6 +5359,102 @@
     "title": "StreamOutputCapability",
     "type": "object"
    },
+   "StreamingCreateRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "codec": {
+      "default": "opus",
+      "pattern": "^(pcm_16k|pcm_24k|opus|ulaw_8000)$",
+      "title": "Codec",
+      "type": "string"
+     },
+     "policy_edges": {
+      "items": {
+       "maxItems": 2,
+       "minItems": 2,
+       "prefixItems": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "string"
+        }
+       ],
+       "type": "array"
+      },
+      "maxItems": 32,
+      "title": "Policy Edges",
+      "type": "array"
+     },
+     "policy_nodes": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 16,
+      "title": "Policy Nodes",
+      "type": "array"
+     },
+     "source_wav_b64": {
+      "maxLength": 4000000,
+      "minLength": 64,
+      "title": "Source Wav B64",
+      "type": "string"
+     },
+     "stream_label": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Stream Label",
+      "type": "string"
+     },
+     "target_ttfa_ms": {
+      "default": 120,
+      "maximum": 180.0,
+      "minimum": 20.0,
+      "title": "Target Ttfa Ms",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "source_wav_b64",
+     "stream_label"
+    ],
+    "title": "StreamingCreateRequest",
+    "type": "object"
+   },
+   "StreamingUpdateRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "codec": {
+      "pattern": "^(pcm_16k|pcm_24k|opus|ulaw_8000)$",
+      "title": "Codec",
+      "type": "string"
+     },
+     "expected_version": {
+      "minimum": 1.0,
+      "title": "Expected Version",
+      "type": "integer"
+     },
+     "status": {
+      "default": "active",
+      "pattern": "^(active|paused|degraded_fallback)$",
+      "title": "Status",
+      "type": "string"
+     },
+     "target_ttfa_ms": {
+      "maximum": 180.0,
+      "minimum": 20.0,
+      "title": "Target Ttfa Ms",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "expected_version",
+     "codec",
+     "target_ttfa_ms"
+    ],
+    "title": "StreamingUpdateRequest",
+    "type": "object"
+   },
    "SysinfoResponse": {
     "additionalProperties": true,
     "description": "GET /sysinfo",
@@ -10712,6 +10808,660 @@
      }
     },
     "summary": "Catalog"
+   }
+  },
+  "/api/v2/rj_eleven/streaming": {
+   "get": {
+    "operationId": "list_streams_api_v2_rj_eleven_streaming_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Streams",
+    "tags": [
+     "prod-r02-f05-streaming"
+    ]
+   },
+   "post": {
+    "operationId": "create_stream_api_v2_rj_eleven_streaming_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StreamingCreateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Stream",
+    "tags": [
+     "prod-r02-f05-streaming"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/streaming/{record_id}": {
+   "delete": {
+    "operationId": "delete_stream_api_v2_rj_eleven_streaming__record_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Stream",
+    "tags": [
+     "prod-r02-f05-streaming"
+    ]
+   },
+   "get": {
+    "operationId": "get_stream_api_v2_rj_eleven_streaming__record_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Stream",
+    "tags": [
+     "prod-r02-f05-streaming"
+    ]
+   },
+   "put": {
+    "operationId": "update_stream_api_v2_rj_eleven_streaming__record_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StreamingUpdateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Update Stream",
+    "tags": [
+     "prod-r02-f05-streaming"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/streaming/{record_id}/audio": {
+   "get": {
+    "operationId": "download_api_v2_rj_eleven_streaming__record_id__audio_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Download",
+    "tags": [
+     "prod-r02-f05-streaming"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/streaming/{record_id}/events": {
+   "get": {
+    "description": "Replay committed changes and optionally follow for up to 30 seconds.",
+    "operationId": "stream_ws_events_api_v2_rj_eleven_streaming__record_id__events_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "follow",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 30,
+       "minimum": 0,
+       "title": "Follow",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "last-event-id",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9223372036854775807,
+       "minimum": 0,
+       "title": "Last-Event-Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stream Ws Events",
+    "tags": [
+     "prod-r02-f05-streaming"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/sub-180ms-websocket-streaming": {
+   "get": {
+    "operationId": "list_streams_api_v2_rj_eleven_sub_180ms_websocket_streaming_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Streams",
+    "tags": [
+     "prod-r02-f05-streaming-alias"
+    ]
+   },
+   "post": {
+    "operationId": "create_stream_api_v2_rj_eleven_sub_180ms_websocket_streaming_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StreamingCreateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Stream",
+    "tags": [
+     "prod-r02-f05-streaming-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/sub-180ms-websocket-streaming/{record_id}": {
+   "delete": {
+    "operationId": "delete_stream_api_v2_rj_eleven_sub_180ms_websocket_streaming__record_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Stream",
+    "tags": [
+     "prod-r02-f05-streaming-alias"
+    ]
+   },
+   "get": {
+    "operationId": "get_stream_api_v2_rj_eleven_sub_180ms_websocket_streaming__record_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Stream",
+    "tags": [
+     "prod-r02-f05-streaming-alias"
+    ]
+   },
+   "put": {
+    "operationId": "update_stream_api_v2_rj_eleven_sub_180ms_websocket_streaming__record_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StreamingUpdateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Update Stream",
+    "tags": [
+     "prod-r02-f05-streaming-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/sub-180ms-websocket-streaming/{record_id}/audio": {
+   "get": {
+    "operationId": "download_api_v2_rj_eleven_sub_180ms_websocket_streaming__record_id__audio_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Download",
+    "tags": [
+     "prod-r02-f05-streaming-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/sub-180ms-websocket-streaming/{record_id}/events": {
+   "get": {
+    "description": "Replay committed changes and optionally follow for up to 30 seconds.",
+    "operationId": "stream_ws_events_api_v2_rj_eleven_sub_180ms_websocket_streaming__record_id__events_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "follow",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 30,
+       "minimum": 0,
+       "title": "Follow",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "last-event-id",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9223372036854775807,
+       "minimum": 0,
+       "title": "Last-Event-Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stream Ws Events",
+    "tags": [
+     "prod-r02-f05-streaming-alias"
+    ]
    }
   },
   "/api/v2/rj_eleven/tts": {

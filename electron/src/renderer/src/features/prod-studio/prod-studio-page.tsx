@@ -1,3 +1,4 @@
+import StreamPlayer from './stream-player';
 import { StudioInputs, StudioAudio } from './studio-inputs';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -302,6 +303,13 @@ function Records({ feature, apiKey }: { feature: Feature; apiKey: string }) {
       <ul className="grid gap-2">
         {items.map((item) => (
           <li key={item.id} className="space-y-2 rounded-lg border border-border p-3">
+            {feature.id === 'R02-F05' && (
+              <StreamPlayer
+                path={feature.endpoint + '/' + item.id}
+                apiKey={apiKey}
+                key={'stream' + item.version}
+              />
+            )}
             <StudioAudio
               key={item.version}
               feature={feature.id}

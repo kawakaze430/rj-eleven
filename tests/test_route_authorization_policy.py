@@ -39,12 +39,12 @@ _DUMP = _REPO / "scripts" / "dump_route_auth.py"
 # entry that states its inline or application-middleware authorization decision.
 _MUTATING_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 
-# Floors for the census below. They sit just under the live surface (433 routes,
-# 243 mutating at the time of writing) so that one missing router fails the
+# Floors for the census below. They sit just under the live surface after mounting Studio
+# and its aliases so that one missing router fails the
 # guard; `test_the_census_floors_never_drift_far_below_the_surface` keeps them
 # from rotting as the API grows.
-_ROUTE_FLOOR = 410
-_MUTATING_FLOOR = 230
+_ROUTE_FLOOR = 450
+_MUTATING_FLOOR = 250
 
 # Every mutating route that carries no authorization dependency AT THIS COMMIT,
 # with the decision written out. Reasons are grouped by the decision they record:
@@ -555,8 +555,8 @@ def test_route_counts_are_sane(live_auth_routes):
 
     A router that fails to import disappears from the dump; without this, every
     invariant above would hold vacuously over the routes that survived. The floor
-    therefore sits just under the real surface (410 of 433 routes, 230 of 243
-    mutating) rather than at a number the surface outgrew: a floor 250 routes
+    therefore sits just under the real surface (450 routes and 250
+    mutating routes after Studio integration) rather than at a number the surface outgrew: a floor 250 routes
     below reality would let the whole settings router vanish unnoticed. Removing
     a route deliberately means lowering the floor in the same PR, which is the
     point — the deletion has to be visible in review.
@@ -602,6 +602,7 @@ def test_root_routes_keep_mutations_and_websockets_visible():
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("route_auth_dump", _DUMP)
+    assert spec is not None and spec.loader is not None
     dump = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(dump)
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)

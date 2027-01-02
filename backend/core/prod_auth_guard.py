@@ -8,6 +8,7 @@ validated environment secrets. Never trusts raw spoofable identity/role headers
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -23,11 +24,12 @@ from typing import Iterable
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, WebSocket, WebSocketException
+from starlette.concurrency import run_in_threadpool
 
 from core.db import db_conn
 from core.prod_transaction import current_command, studio_connection
-from core.csrf import SAFE_HTTP_METHODS, cookie_csrf_allowed
+from core.csrf import SAFE_HTTP_METHODS, cookie_csrf_allowed, origin_allowed
 
 ENV_SIGNING_SECRET_VAR = "RJ_ELEVEN_SIGNING_SECRET"
 MIN_SECRET_LENGTH = 32
@@ -506,3 +508,36 @@ def get_tenant_usage_total(tenant_id: str, feature_id: str) -> int:
             (tenant_id, feature_id),
         ).fetchone()
     return int(row["total_units"]) if row is not None else 0
+
+
+async def authenticate_studio_socket(
+    socket: WebSocket,
+) -> tuple[AuthenticatedPrincipal, Request]:
+    """Authenticate via a bounded first frame. Never put credentials in the URL."""
+    if "origin" in socket.headers and not origin_allowed(socket):
+        raise WebSocketException(code=1008)
+    await socket.accept()
+    try:
+        frame = await asyncio.wait_for(socket.receive(), timeout=5)
+        key = frame.get("text")
+        if (
+            not isinstance(key, str)
+            or not 1 <= len(key) <= 512
+            or not key.isascii()
+            or not key.isprintable()
+        ):
+            raise WebSocketException(code=1008)
+        request = Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "path": socket.url.path,
+                "scheme": "https" if socket.url.scheme == "wss" else "http",
+                "query_string": b"",
+                "headers": [(b"x-api-key", key.encode("ascii"))],
+            }
+        )
+        principal = await run_in_threadpool(authenticate_request, request)
+        return principal, request
+    except (HTTPException, TimeoutError) as exc:
+        raise WebSocketException(code=1008) from exc
