@@ -2376,6 +2376,65 @@
     "title": "Body_upload_voice_clip_gallery_upload_post",
     "type": "object"
    },
+   "BroadcastMasteringCreateRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "audio_b64": {
+      "maxLength": 16000000,
+      "minLength": 64,
+      "title": "Audio B64",
+      "type": "string"
+     },
+     "reference_text": {
+      "maxLength": 12000,
+      "minLength": 1,
+      "title": "Reference Text",
+      "type": "string"
+     },
+     "standard": {
+      "default": "ACX",
+      "pattern": "^(ACX|EBU_R128)$",
+      "title": "Standard",
+      "type": "string"
+     },
+     "target_lufs": {
+      "default": -23,
+      "enum": [
+       -16,
+       -23
+      ],
+      "title": "Target Lufs",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "audio_b64",
+     "reference_text"
+    ],
+    "title": "BroadcastMasteringCreateRequest",
+    "type": "object"
+   },
+   "BroadcastMasteringUpdateRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "expected_version": {
+      "minimum": 1.0,
+      "title": "Expected Version",
+      "type": "integer"
+     },
+     "status": {
+      "default": "certified",
+      "pattern": "^(certified|distributed|archived)$",
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "expected_version"
+    ],
+    "title": "BroadcastMasteringUpdateRequest",
+    "type": "object"
+   },
    "BundleExport": {
     "properties": {
      "kind": {
@@ -10695,6 +10754,680 @@
     "summary": "Stream Tts Events",
     "tags": [
      "prod-r02-f01-tts-alias"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/acx-audible-broadcast-mastering-qc-gate": {
+   "get": {
+    "operationId": "list_broadcast_masterings_api_v2_rj_eleven_acx_audible_broadcast_mastering_qc_gate_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "offset",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "title": "Offset",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Broadcast Masterings",
+    "tags": [
+     "R02-F53 Broadcast Mastering"
+    ]
+   },
+   "post": {
+    "operationId": "create_broadcast_mastering_api_v2_rj_eleven_acx_audible_broadcast_mastering_qc_gate_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BroadcastMasteringCreateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Broadcast Mastering",
+    "tags": [
+     "R02-F53 Broadcast Mastering"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/acx-audible-broadcast-mastering-qc-gate/{record_id}": {
+   "delete": {
+    "operationId": "delete_broadcast_mastering_api_v2_rj_eleven_acx_audible_broadcast_mastering_qc_gate__record_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Broadcast Mastering",
+    "tags": [
+     "R02-F53 Broadcast Mastering"
+    ]
+   },
+   "get": {
+    "operationId": "get_broadcast_mastering_api_v2_rj_eleven_acx_audible_broadcast_mastering_qc_gate__record_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Broadcast Mastering",
+    "tags": [
+     "R02-F53 Broadcast Mastering"
+    ]
+   },
+   "put": {
+    "operationId": "update_broadcast_mastering_api_v2_rj_eleven_acx_audible_broadcast_mastering_qc_gate__record_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BroadcastMasteringUpdateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Update Broadcast Mastering",
+    "tags": [
+     "R02-F53 Broadcast Mastering"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/acx-audible-broadcast-mastering-qc-gate/{record_id}/audio": {
+   "get": {
+    "operationId": "audio_api_v2_rj_eleven_acx_audible_broadcast_mastering_qc_gate__record_id__audio_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Audio",
+    "tags": [
+     "R02-F53 Broadcast Mastering"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/acx-audible-broadcast-mastering-qc-gate/{record_id}/stream": {
+   "get": {
+    "description": "Replay committed changes and optionally follow for up to 30 seconds.",
+    "operationId": "stream_broadcast_mastering_api_v2_rj_eleven_acx_audible_broadcast_mastering_qc_gate__record_id__stream_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "follow",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 30,
+       "minimum": 0,
+       "title": "Follow",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "last-event-id",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9223372036854775807,
+       "minimum": 0,
+       "title": "Last-Event-Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stream Broadcast Mastering",
+    "tags": [
+     "R02-F53 Broadcast Mastering"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/broadcast-mastering": {
+   "get": {
+    "operationId": "list_broadcast_masterings_api_v2_rj_eleven_broadcast_mastering_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "offset",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "title": "Offset",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Broadcast Masterings",
+    "tags": [
+     "R02-F53 Broadcast Mastering"
+    ]
+   },
+   "post": {
+    "operationId": "create_broadcast_mastering_api_v2_rj_eleven_broadcast_mastering_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BroadcastMasteringCreateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Broadcast Mastering",
+    "tags": [
+     "R02-F53 Broadcast Mastering"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/broadcast-mastering/{record_id}": {
+   "delete": {
+    "operationId": "delete_broadcast_mastering_api_v2_rj_eleven_broadcast_mastering__record_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Broadcast Mastering",
+    "tags": [
+     "R02-F53 Broadcast Mastering"
+    ]
+   },
+   "get": {
+    "operationId": "get_broadcast_mastering_api_v2_rj_eleven_broadcast_mastering__record_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Broadcast Mastering",
+    "tags": [
+     "R02-F53 Broadcast Mastering"
+    ]
+   },
+   "put": {
+    "operationId": "update_broadcast_mastering_api_v2_rj_eleven_broadcast_mastering__record_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BroadcastMasteringUpdateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Update Broadcast Mastering",
+    "tags": [
+     "R02-F53 Broadcast Mastering"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/broadcast-mastering/{record_id}/audio": {
+   "get": {
+    "operationId": "audio_api_v2_rj_eleven_broadcast_mastering__record_id__audio_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Audio",
+    "tags": [
+     "R02-F53 Broadcast Mastering"
+    ]
+   }
+  },
+  "/api/v2/rj_eleven/broadcast-mastering/{record_id}/stream": {
+   "get": {
+    "description": "Replay committed changes and optionally follow for up to 30 seconds.",
+    "operationId": "stream_broadcast_mastering_api_v2_rj_eleven_broadcast_mastering__record_id__stream_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "record_id",
+      "required": true,
+      "schema": {
+       "title": "Record Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "follow",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 30,
+       "minimum": 0,
+       "title": "Follow",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "last-event-id",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9223372036854775807,
+       "minimum": 0,
+       "title": "Last-Event-Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stream Broadcast Mastering",
+    "tags": [
+     "R02-F53 Broadcast Mastering"
     ]
    }
   },
