@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 import sqlite3
-from core.prod_records import FeatureRepository, initialize
+
 from core.prod_records import (
     CrossTenantAccessError as CrossTenantAccessError,
+)
+from core.prod_records import (
     FeatureRecord as FeatureRecord,
+)
+from core.prod_records import FeatureRepository, initialize
+from core.prod_records import (
     IdempotencyConflictError as IdempotencyConflictError,
+)
+from core.prod_records import (
     OptimisticLockError as OptimisticLockError,
+)
+from core.prod_records import (
     RecordNotFoundError as RecordNotFoundError,
 )
 
@@ -25,6 +34,15 @@ __all__ = [
 
 
 BATCH1_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS prod_dubbing_delivery (
+    tenant_id TEXT NOT NULL,
+    record_id TEXT NOT NULL REFERENCES rj_eleven_core_f04_state_f04(id) ON DELETE CASCADE,
+    destination_hash TEXT NOT NULL,
+    event_json TEXT NOT NULL,
+    lease_until REAL NOT NULL DEFAULT 0,
+    delivered INTEGER NOT NULL DEFAULT 0 CHECK (delivered IN (0,1)),
+    PRIMARY KEY (tenant_id,record_id)
+);
 CREATE TABLE IF NOT EXISTS rj_eleven_core_f01_state_f01 (
     id TEXT PRIMARY KEY,
     tenant_id TEXT NOT NULL,
