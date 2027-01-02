@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import importlib
@@ -335,3 +336,58 @@ def test_corrupt_record_cannot_start_playback(tmp_path, monkeypatch):
             (rid,),
         )
     assert client.get(path + "/" + rid + "/audio", headers=headers).status_code == 409
+
+
+@pytest.mark.parametrize("blocked", ["text", "bytes"])
+def test_stalled_consumer_is_cancelled_and_can_reconnect(
+    tmp_path, monkeypatch, blocked
+):
+    from api.routers import prod_f05_streaming
+
+    client, key, _, path, alias, _ = _build_client(tmp_path, monkeypatch)
+    headers = {"x-api-key": key, "Idempotency-Key": secrets.token_hex(16)}
+    source = io.BytesIO()
+    pcm = b"\x00\x01\x00\xff" * 2400
+    with wave.open(source, "wb") as stream:
+        stream.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+        stream.writeframes(pcm)
+    result = client.post(
+        path,
+        headers=headers,
+        json={
+            "stream_label": "slow receiver",
+            "codec": "pcm_24k",
+            "source_wav_b64": base64.b64encode(source.getvalue()).decode(),
+        },
+    )
+    assert result.status_code == 201
+    url = alias + "/" + result.json()["id"] + "/ws"
+    cancelled = []
+
+    async def congested(scope, receive, send):
+        async def blocked_send(message):
+            if message["type"] == "websocket.send" and message.get(blocked):
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    cancelled.append(blocked)
+                    raise
+            await send(message)
+
+        await client.app(scope, receive, blocked_send)
+
+    with monkeypatch.context() as timing:
+        timing.setattr(prod_f05_streaming, "SEND_TIMEOUT_SECONDS", 0.1)
+        with TestClient(congested).websocket_connect(url) as ws:
+            ws.send_text(key)
+            if blocked == "bytes":
+                assert ws.receive_json()["bytes"] == len(pcm)
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_bytes()
+            assert closed.value.code == 1013
+    assert cancelled == [blocked]
+    with client.websocket_connect(url) as resumed:
+        resumed.send_text(key)
+        assert resumed.receive_json()["version"] == 1
+        assert b"".join(resumed.receive_bytes() for _ in range(10)) == pcm
+    assert client.get(alias, headers=headers).json()["items"][0]["usage_total"] == 1

@@ -63,6 +63,7 @@ from services.prod_batch1_repo import (
 from starlette.concurrency import run_in_threadpool
 
 FEATURE_ID = "R02-F05"
+SEND_TIMEOUT_SECONDS = 5.0
 EVENT_TYPE = "com.sonora.r02.sub_180ms_websocket_streaming.v1"
 EVENT_SOURCE = "/api/v2/rj_eleven/sub-180ms-websocket-streaming"
 _REPO = SqliteBatch1Repository(FEATURE_ID)
@@ -290,14 +291,15 @@ def _register_routes(router: APIRouter) -> None:
             size = {"pcm_16k": 640, "pcm_24k": 960, "ulaw_8000": 160, "opus": 4096}[
                 codec
             ]
-            await socket.send_json(
-                {
-                    "codec": codec,
-                    "sha256": record.payload["sha256"],
-                    "bytes": len(data),
-                    "version": record.version,
-                }
-            )
+            async with asyncio.timeout(SEND_TIMEOUT_SECONDS):
+                await socket.send_json(
+                    {
+                        "codec": codec,
+                        "sha256": record.payload["sha256"],
+                        "bytes": len(data),
+                        "version": record.version,
+                    }
+                )
             for offset in range(0, len(data), size):
                 # Bound delivery after a pause to five PCM frames or one Ogg chunk.
                 interval = 1 if codec == "opus" else 5
@@ -307,15 +309,21 @@ def _register_routes(router: APIRouter) -> None:
                     ):
                         await socket.close(code=1008)
                         return
-                await asyncio.wait_for(
-                    socket.send_bytes(data[offset : offset + size]), timeout=5
-                )
+                async with asyncio.timeout(SEND_TIMEOUT_SECONDS):
+                    await socket.send_bytes(data[offset : offset + size])
             await socket.close(code=1000)
         except WebSocketDisconnect:
             return
+        except TimeoutError:
+            # Backpressure is transient. Keep the authorization failure code
+            # distinct so clients never retry a revoked stream as congestion.
+            try:
+                async with asyncio.timeout(SEND_TIMEOUT_SECONDS):
+                    await socket.close(code=1013)
+            except (TimeoutError, WebSocketDisconnect):
+                return
         except (
             HTTPException,
-            TimeoutError,
             ValueError,
             KeyError,
             CrossTenantAccessError,
