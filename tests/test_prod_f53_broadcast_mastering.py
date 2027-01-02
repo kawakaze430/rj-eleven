@@ -424,3 +424,30 @@ def test_repair_is_bounded_and_never_bills_rejected_audio(tmp_path, monkeypatch)
         finally:
             server.shutdown()
             thread.join()
+
+
+@pytest.mark.parametrize("polarity", [1, -1])
+def test_master_checks_both_pcm_rails_after_quantization(polarity):
+    from core.studio_master import RepairRequired, master
+
+    # A one-second signal whose normalized peak is 32767.692 PCM units:
+    # below unity before rounding, on or over a rail after rounding.
+    samples = np.full(24000, 504, dtype="<i2")
+    samples[1::2] *= -1
+    samples[0] = polarity * 5351
+
+    def encode():
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as output:
+            output.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+            output.writeframes(samples.tobytes())
+        return base64.b64encode(buf.getvalue()).decode()
+
+    with pytest.raises(RepairRequired, match="Mastering would clip"):
+        master(encode(), "ACX", -23)
+    samples[0] = polarity * 5350
+    data, metrics = master(encode(), "ACX", -23)
+    assert metrics["peak_db"] < 0
+    with wave.open(io.BytesIO(data), "rb") as output:
+        first = int.from_bytes(output.readframes(1), "little", signed=True)
+    assert 32760 <= polarity * first < 32767

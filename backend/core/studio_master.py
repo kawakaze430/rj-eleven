@@ -114,9 +114,12 @@ def master(audio: str, standard: str, target: int) -> tuple[bytes, dict[str, flo
         else target - integrated_loudness(pcm, rate)
     )
     samples *= 10 ** (gain_db / 20)
-    if np.max(np.abs(samples)) >= 1:
+    # The positive rail is one code shorter than the negative rail. Check
+    # quantized samples before narrowing, so saturation cannot hide a peak.
+    quantized = np.rint(samples * 32768)
+    if np.any((quantized <= -32768) | (quantized >= 32767)):
         raise RepairRequired("Mastering would clip the waveform")
-    frames = np.rint(samples * 32768).clip(-32768, 32767).astype("<i2").tobytes()
+    frames = quantized.astype("<i2").tobytes()
     samples = np.frombuffer(frames, dtype="<i2").astype(np.float64) / 32768
     window = rate // 10
     blocks = samples[: len(samples) // window * window].reshape(-1, window)
