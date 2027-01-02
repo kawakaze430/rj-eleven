@@ -5,6 +5,8 @@ DELETE /api/mcp/bindings/{client_id}
 DELETE /api/settings/engines/{family}/{engine_id}/local-model
 DELETE /api/settings/hf-token
 DELETE /api/v2/rj_eleven/3-second-zero-shot-voice-cloning/{record_id}
+DELETE /api/v2/rj_eleven/646-language-neural-tts/{record_id}
+DELETE /api/v2/rj_eleven/tts/{record_id}
 DELETE /api/v2/rj_eleven/voice-cloning/{record_id}
 DELETE /batch/jobs/{job_id}
 DELETE /calls/{call_id}
@@ -69,7 +71,15 @@ GET /api/sfx/status
 GET /api/v2/rj_eleven/3-second-zero-shot-voice-cloning
 GET /api/v2/rj_eleven/3-second-zero-shot-voice-cloning/{record_id}
 GET /api/v2/rj_eleven/3-second-zero-shot-voice-cloning/{record_id}/events
+GET /api/v2/rj_eleven/646-language-neural-tts
+GET /api/v2/rj_eleven/646-language-neural-tts/{record_id}
+GET /api/v2/rj_eleven/646-language-neural-tts/{record_id}/audio
+GET /api/v2/rj_eleven/646-language-neural-tts/{record_id}/events
 GET /api/v2/rj_eleven/catalog
+GET /api/v2/rj_eleven/tts
+GET /api/v2/rj_eleven/tts/{record_id}
+GET /api/v2/rj_eleven/tts/{record_id}/audio
+GET /api/v2/rj_eleven/tts/{record_id}/events
 GET /api/v2/rj_eleven/voice-cloning
 GET /api/v2/rj_eleven/voice-cloning/{record_id}
 GET /api/v2/rj_eleven/voice-cloning/{record_id}/events
@@ -255,6 +265,8 @@ POST /api/settings/llm-providers/{provider_id}/test
 POST /api/settings/storage/temp/clear
 POST /api/sfx/generate
 POST /api/v2/rj_eleven/3-second-zero-shot-voice-cloning
+POST /api/v2/rj_eleven/646-language-neural-tts
+POST /api/v2/rj_eleven/tts
 POST /api/v2/rj_eleven/voice-cloning
 POST /archetypes/previews/check
 POST /archetypes/{archetype_id}/use
@@ -428,6 +440,8 @@ PUT /api/settings/performance-profile
 PUT /api/settings/storage/models-dir
 PUT /api/settings/video-export
 PUT /api/v2/rj_eleven/3-second-zero-shot-voice-cloning/{record_id}
+PUT /api/v2/rj_eleven/646-language-neural-tts/{record_id}
+PUT /api/v2/rj_eleven/tts/{record_id}
 PUT /api/v2/rj_eleven/voice-cloning/{record_id}
 PUT /archetypes/previews
 PUT /calls/settings

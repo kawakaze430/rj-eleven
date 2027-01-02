@@ -244,6 +244,7 @@ export function StudioAudio({
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(false);
   const controller = useRef<AbortController | null>(null);
+  const player = useRef<HTMLAudioElement>(null);
   useEffect(
     () => () => {
       controller.current?.abort();
@@ -252,13 +253,40 @@ export function StudioAudio({
     [url],
   );
   if (!panel(feature)?.playback) return null;
-  if (url) return <audio controls src={url} className="w-full" />;
+  if (url)
+    return (
+      <div className="flex items-center gap-2">
+        <audio
+          ref={player}
+          controls
+          src={url}
+          className="w-full"
+          onError={() => {
+            setUrl('');
+            setError(true);
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => {
+            player.current?.pause();
+            setUrl('');
+          }}
+        >
+          {t('common.stop')}
+        </button>
+      </div>
+    );
   return (
     <button
       type="button"
-      disabled={loading}
       className="rounded-md border border-border px-3 py-1.5"
       onClick={async () => {
+        if (loading) {
+          controller.current?.abort();
+          setLoading(false);
+          return;
+        }
         const abort = new AbortController();
         controller.current = abort;
         setLoading(true);
@@ -284,7 +312,7 @@ export function StudioAudio({
       }}
     >
       {error && t('common.error') + ' · '}
-      {loading ? t('common.loading') : t('player.play')}
+      {loading ? t('common.stop') : t('player.play')}
     </button>
   );
 }
